@@ -1,78 +1,47 @@
-import { CORE4, TIMES, FILTERS, ageDays } from '../lib/todo-client.js';
+import { CORE4, TIMES, FILTERS, ageDays, topicTimeRank } from '../lib/todo-client.js';
+import {
+  DECISION_LABEL, tabDecision, setTabDecision, setTopicDecision, effectiveTodos,
+  tally, buildPlan, sheetTsv, remindersJson, workMarkdown
+} from '../lib/todo-plan.js';
 
-const PERSONAL_AREAS = ['Body', 'Being', 'Balance', 'Business'];
-const STALE_DAYS = 60;
-const CONF_RANK = { high: 0, medium: 1, low: 2 };
-const PRIORITY = { Critical: 'high', Important: 'medium', Later: 'low' };
+const DECISIONS = ['todo', 'save_close', 'keep_open'];
+const DECISION_RANK = { todo: 0, save_close: 1, keep_open: 2 };
+const OLD_DAYS = 30;
 
 let tabMap = new Map();
-let items = [];                    // to-do items, each { ...fields, include, exported }
-let reference = [];
-let readLater = [];
-let doneOrStale = [];
-let alreadyListed = [];
-let totalTabs = 0;
+let topics = [];
+const expanded = new Set(); // topic ids whose tab list is open
+const filters = { decision: 'all', area: 'all', old: false };
 
-const refSelected = new Set();     // reference tabs to bookmark (other tabs are always bookmarked, except done/stale)
-const dropSelected = new Set();    // read-later tabs to close (keep=false)
-const doneSelected = new Set();    // done/stale tabs to close
-const listedSelected = new Set();  // tabs of to-dos already on the user's list
-const closedIds = new Set();       // tabs closed from this page
+// Apply progress, so a retry skips the steps that already succeeded.
+let frozenPlan = null;
+const done = { sheet: false, reminders: false, work: false, bookmarks: false, closed: false };
+let bookmarkFolderId = null;
+let applyStarted = false;
 
 // ── Load ───────────────────────────────────────────────────────────
 
 async function init() {
   const stored = await chrome.storage.session.get(['todoResult', 'todoTabData']);
-  if (!stored.todoResult || !stored.todoTabData) {
+  const result = stored.todoResult;
+  if (!result || !stored.todoTabData) {
     showError('No to-do data found. Run "Find to-dos in my tabs" from the toolbar icon.');
     return;
   }
-
-  const result = stored.todoResult;
-  const tabs = stored.todoTabData;
-  tabMap = new Map(tabs.map(t => [t.id, t]));
-  totalTabs = tabs.length;
-
-  const valid = id => tabMap.has(id);
-  items = (result.todos || []).map(t => ({
-    ...t,
-    tab_ids: (t.tab_ids || []).filter(valid),
-    include: true,
-    exported: false
-  })).filter(t => t.tab_ids.length);
-
-  reference = (result.reference || []).filter(r => valid(r.tab_id));
-  readLater = (result.read_later || []).filter(r => valid(r.tab_id));
-  doneOrStale = (result.done_or_stale || []).filter(r => valid(r.tab_id));
-  alreadyListed = (result.already_listed || [])
-    .map(a => ({ ...a, tab_ids: (a.tab_ids || []).filter(valid) }))
-    .filter(a => a.tab_ids.length);
-
-  // Read-later tabs worth keeping become one to-do instead of N.
-  const keepIds = readLater.filter(r => r.keep).map(r => r.tab_id);
-  if (keepIds.length) {
-    items.push({
-      id: 'read-later',
-      title: `Read: ${keepIds.length} saved article${keepIds.length === 1 ? '' : 's'}`,
-      next_action: 'Pick the one saved article that matters most and read it',
-      core4: 'Being',
-      time: 'Later',
-      filter: 'Defer',
-      how: '',
-      due: '',
-      est_min: Math.min(keepIds.length * 10, 600),
-      tab_ids: keepIds,
-      confidence: 'medium',
-      why: 'Articles and videos you kept open to read',
-      include: true,
-      exported: false
-    });
+  if (!Array.isArray(result.topics)) {
+    showError('These results come from an older version of Tab Organizer. Run "Find to-dos in my tabs" again.');
+    return;
   }
 
-  reference.forEach(r => refSelected.add(r.tab_id));
-  readLater.filter(r => !r.keep).forEach(r => dropSelected.add(r.tab_id));
-  doneOrStale.forEach(r => doneSelected.add(r.tab_id));
-  alreadyListed.forEach(a => a.tab_ids.forEach(id => listedSelected.add(id)));
+  tabMap = new Map(stored.todoTabData.map(t => [t.id, t]));
+  topics = result.topics.map(t => ({
+    ...t,
+    tab_ids: (t.tab_ids || []).filter(id => tabMap.has(id)),
+    todos: (t.todos || []).map(td => ({ ...td })),
+    already_listed: t.already_listed || [],
+    decision: t.decision || t.suggested || 'keep_open',
+    overrides: {}
+  })).filter(t => t.tab_ids.length);
 
   if (Array.isArray(result.warnings) && result.warnings.length) {
     const box = document.getElementById('warnings');
@@ -80,167 +49,319 @@ async function init() {
     box.classList.remove('hidden');
   }
 
-  renderTodos();
-  renderListed();
-  renderReference();
-  renderReadLater();
-  renderDone();
-  refresh();
-
-  ['btn-sheet', 'btn-reminders', 'btn-work'].forEach(id => { document.getElementById(id).disabled = false; });
+  render();
   document.getElementById('loading-state').classList.add('hidden');
-  document.getElementById('content').classList.remove('hidden');
-  document.getElementById('stats-row').classList.remove('hidden');
+  ['content', 'tally', 'filters'].forEach(id => document.getElementById(id).classList.remove('hidden'));
+  document.getElementById('btn-review').disabled = false;
 }
 
-// ── To-do rendering ────────────────────────────────────────────────
+// ── Rendering ──────────────────────────────────────────────────────
 
-function sortItems(list) {
-  return [...list].sort((a, b) =>
-    TIMES.indexOf(a.time) - TIMES.indexOf(b.time) ||
-    (CONF_RANK[a.confidence] ?? 2) - (CONF_RANK[b.confidence] ?? 2));
+function newestAge(topic) {
+  const ages = topic.tab_ids.map(id => ageDays(tabMap.get(id)?.lastAccessed)).filter(d => d !== null);
+  return ages.length ? { newest: Math.min(...ages), oldest: Math.max(...ages) } : null;
 }
 
-function renderTodos() {
-  const personal = document.getElementById('personal-list');
-  const work = document.getElementById('work-list');
-  personal.textContent = '';
-  work.textContent = '';
-
-  const frag = document.createDocumentFragment();
-  let personalCount = 0;
-  for (const area of PERSONAL_AREAS) {
-    const inArea = sortItems(items.filter(i => i.core4 === area));
-    if (!inArea.length) continue;
-    personalCount += inArea.length;
-
-    const section = document.createElement('div');
-    section.className = 'group-section';
-    const header = document.createElement('div');
-    header.className = 'group-header';
-    header.innerHTML = `
-      <span class="group-name">${escHtml(area)}</span>
-      <span class="group-count">${inArea.length} item${inArea.length === 1 ? '' : 's'}</span>
-      <span class="chevron open">&#9656;</span>`;
-    const body = document.createElement('div');
-    body.className = 'area-tabs';
-    inArea.forEach(item => body.appendChild(makeTodoCard(item)));
-    header.addEventListener('click', () => {
-      const open = body.style.display !== 'none';
-      body.style.display = open ? 'none' : 'block';
-      header.querySelector('.chevron').classList.toggle('open', !open);
-    });
-    section.append(header, body);
-    frag.appendChild(section);
+function visible(topic) {
+  if (filters.decision !== 'all' && topic.decision !== filters.decision) return false;
+  if (filters.area !== 'all' && topic.core4 !== filters.area) return false;
+  if (filters.old) {
+    const a = newestAge(topic);
+    if (!a || a.newest <= OLD_DAYS) return false;
   }
-  if (!personalCount) frag.appendChild(emptyNote('No personal to-dos.'));
-  personal.appendChild(frag);
-
-  const workItems = sortItems(items.filter(i => i.core4 === 'Work'));
-  const wfrag = document.createDocumentFragment();
-  workItems.forEach(item => wfrag.appendChild(makeTodoCard(item)));
-  if (!workItems.length) wfrag.appendChild(emptyNote('No work to-dos.'));
-  work.appendChild(wfrag);
-
-  document.getElementById('todos-hint').textContent = `(${personalCount})`;
-  document.getElementById('work-hint').textContent = `(${workItems.length})`;
+  return true;
 }
 
-function makeTodoCard(item) {
+function ordered(list) {
+  return [...list].sort((a, b) =>
+    (a.unsorted ? 1 : 0) - (b.unsorted ? 1 : 0) ||
+    DECISION_RANK[a.decision] - DECISION_RANK[b.decision] ||
+    topicTimeRank(a) - topicTimeRank(b) ||
+    b.tab_ids.length - a.tab_ids.length);
+}
+
+function render() {
+  const personal = ordered(topics.filter(t => t.core4 !== 'Work'));
+  const work = ordered(topics.filter(t => t.core4 === 'Work'));
+  fillList('personal-list', 'personal-hint', personal);
+  fillList('work-list', 'work-hint', work);
+  renderTally();
+}
+
+function fillList(listId, hintId, list) {
+  const container = document.getElementById(listId);
+  container.textContent = '';
+  const shown = list.filter(visible);
+  const frag = document.createDocumentFragment();
+  shown.forEach(t => frag.appendChild(makeTopicCard(t)));
+  if (!shown.length) frag.appendChild(emptyNote(list.length ? 'No topics match the filters.' : 'No topics.'));
+  container.appendChild(frag);
+  const tabs = list.reduce((n, t) => n + t.tab_ids.length, 0);
+  const filtered = shown.length !== list.length ? `, ${shown.length} shown` : '';
+  document.getElementById(hintId).textContent =
+    `(${plural(list.length, 'topic')} · ${plural(tabs, 'tab')}${filtered})`;
+}
+
+function renderTally() {
+  const t = tally(topics);
+  document.getElementById('tally-total').textContent = `${plural(t.tabs, 'tab')} in ${plural(t.topics, 'topic')}`;
+  for (const d of DECISIONS) {
+    document.getElementById(`tally-${d}`).textContent = `${plural(t[d].topics, 'topic')} · ${plural(t[d].tabs, 'tab')}`;
+  }
+  const check = document.getElementById('tally-check');
+  const sum = t.todo.tabs + t.save_close.tabs + t.keep_open.tabs;
+  check.textContent = t.sumOk ? `= ${plural(sum, 'tab')} ✓` : `Unaccounted: ${t.tabs - sum} tabs`;
+  check.classList.toggle('bad', !t.sumOk);
+  const items = t.personalTodos + t.workTodos;
+  document.getElementById('tally-todos').innerHTML =
+    `To-dos: ${plural(items, 'item')}<small>${t.personalTodos} personal · ${t.workTodos} work</small>`;
+}
+
+function makeTopicCard(topic) {
+  const card = document.createElement('div');
+  card.className = `topic-card d-${topic.decision}`;
+
+  // Header: name + area / kind / state
+  const head = document.createElement('div');
+  head.className = 'topic-head';
+  const name = document.createElement('div');
+  name.className = 'topic-name';
+  name.textContent = topic.name;
+  const tags = document.createElement('div');
+  tags.className = 'topic-tags';
+  const area = makeSelect(CORE4, topic.core4, 'Core 4 area of this topic', v => {
+    // Move the topic, and its to-dos that were filed under the old area.
+    topic.todos.forEach(td => { if (td.core4 === topic.core4) td.core4 = v; });
+    topic.core4 = v;
+    render();
+  });
+  const kind = document.createElement('span');
+  kind.textContent = `· ${topic.kind} ·`;
+  const state = document.createElement('span');
+  state.className = `state-badge state-${topic.state}`;
+  state.textContent = topic.state;
+  tags.append(area, kind, state);
+  head.append(name, tags);
+  card.appendChild(head);
+
+  // Meta: tab count + ages
+  const a = newestAge(topic);
+  const meta = document.createElement('div');
+  meta.className = 'topic-meta';
+  meta.textContent = plural(topic.tab_ids.length, 'tab') + (a
+    ? ` · last opened ${ago(a.newest)}${a.oldest !== a.newest ? ` (oldest ${ago(a.oldest).replace(' ago', '')})` : ''}`
+    : '');
+  card.appendChild(meta);
+
+  if (topic.summary) {
+    const s = document.createElement('div');
+    s.className = 'topic-summary';
+    s.textContent = topic.summary;
+    card.appendChild(s);
+  }
+  const sug = document.createElement('div');
+  sug.className = 'topic-suggest';
+  sug.innerHTML = `Suggested: <strong>${DECISION_LABEL[topic.suggested]}</strong>${topic.reason ? `: ${escHtml(topic.reason)}` : ''}`;
+  card.appendChild(sug);
+  if (topic.already_listed.length) {
+    const l = document.createElement('div');
+    l.className = 'topic-listed';
+    l.textContent = 'Already on your list: ' +
+      topic.already_listed.map(x => `“${x.title}” (matches “${x.matches}”)`).join('; ');
+    card.appendChild(l);
+  }
+
+  // The decision
+  const row = document.createElement('div');
+  row.className = 'decision-row';
+  row.append('Decision:', makeSeg(topic.decision, false, d => {
+    setTopicDecision(topic, d, tabMap);
+    render();
+  }));
+  card.appendChild(row);
+
+  // To-dos
+  const todos = effectiveTodos(topic);
+  if (todos.length || topic.decision === 'todo') {
+    const box = document.createElement('div');
+    box.className = 'todos-box';
+    const label = document.createElement('div');
+    label.className = 'todos-box-label';
+    label.textContent = 'To-dos (added on Apply; the tabs are then saved & closed):';
+    box.appendChild(label);
+    todos.forEach(td => box.appendChild(makeTodoEditor(topic, td)));
+    if (topic.decision === 'todo') {
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'add-todo';
+      add.textContent = '+ Add a to-do';
+      add.addEventListener('click', () => {
+        topic.todos.push({
+          id: `n${Date.now()}`, title: '', next_action: '', core4: topic.core4,
+          time: 'Important', filter: 'Do it myself', how: '', due: '', est_min: null,
+          tab_ids: [...topic.tab_ids], confidence: 'high', why: 'Added by you'
+        });
+        render();
+      });
+      box.appendChild(add);
+    }
+    card.appendChild(box);
+  } else if (topic.todos.some(td => td.forTab == null)) {
+    const n = document.createElement('div');
+    n.className = 'proposed-note';
+    const k = topic.todos.filter(td => td.forTab == null).length;
+    n.textContent = `Claude proposed ${plural(k, 'to-do')}. Choose To-do to add ${k === 1 ? 'it' : 'them'}.`;
+    card.appendChild(n);
+  }
+
+  // Tabs
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'toggle-tabs';
+  const overrides = Object.keys(topic.overrides).length;
+  const open = expanded.has(topic.id);
+  toggle.textContent = `${open ? '▾ Hide' : '▸ Show'} ${plural(topic.tab_ids.length, 'tab')}` +
+    (overrides ? ` (${overrides} with their own decision)` : '');
+  toggle.addEventListener('click', () => {
+    if (expanded.has(topic.id)) expanded.delete(topic.id); else expanded.add(topic.id);
+    render();
+  });
+  card.appendChild(toggle);
+  if (open) {
+    const rows = document.createElement('div');
+    rows.className = 'tab-rows';
+    topic.tab_ids.forEach(id => rows.appendChild(makeTabRow(topic, tabMap.get(id))));
+    card.appendChild(rows);
+  }
+  return card;
+}
+
+function makeSeg(value, small, onPick) {
+  const seg = document.createElement('div');
+  seg.className = `seg${small ? ' small' : ''}`;
+  seg.setAttribute('role', 'group');
+  for (const d of DECISIONS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `v-${d}`;
+    b.textContent = DECISION_LABEL[d];
+    b.setAttribute('aria-pressed', String(d === value));
+    b.addEventListener('click', () => { if (d !== value) onPick(d); });
+    seg.appendChild(b);
+  }
+  return seg;
+}
+
+function makeTabRow(topic, tab) {
+  const row = document.createElement('div');
+  row.className = 'tab-row';
+  const own = topic.overrides[tab.id];
+  if (own) row.classList.add('overridden');
+
+  const fav = makeFavicon(tab);
+  if (fav) row.appendChild(fav);
+  const link = document.createElement('a');
+  link.href = tab.url;
+  link.title = `${tab.title}\n${tab.url}`;
+  link.innerHTML = `${escHtml(tab.title)} <span class="dom">· ${escHtml(getDomain(tab.url))}</span>`;
+  link.addEventListener('click', e => { e.preventDefault(); focusTab(tab); });
+  row.appendChild(link);
+  if (tab.pinned) {
+    const p = document.createElement('span');
+    p.className = 'pill';
+    p.textContent = 'pinned';
+    row.appendChild(p);
+  }
+  const d = ageDays(tab.lastAccessed);
+  if (d !== null) {
+    const age = document.createElement('span');
+    age.className = 'age';
+    age.textContent = shortAge(d);
+    age.title = `Last opened ${ago(d)}`;
+    row.appendChild(age);
+  }
+  row.appendChild(makeSeg(tabDecision(topic, tab.id), true, dec => {
+    setTabDecision(topic, tab, dec);
+    render();
+  }));
+  return row;
+}
+
+function makeTodoEditor(topic, td) {
   const card = document.createElement('div');
   card.className = 'todo-card';
-  card.classList.toggle('excluded', !item.include);
 
-  const cb = document.createElement('input');
-  cb.type = 'checkbox';
-  cb.checked = item.include;
-  cb.title = 'Include this to-do in exports';
-  cb.addEventListener('change', () => {
-    item.include = cb.checked;
-    card.classList.toggle('excluded', !item.include);
-    refresh();
-  });
-
-  const body = document.createElement('div');
-  body.className = 'todo-body';
-
-  // Title + badges
   const titleRow = document.createElement('div');
   titleRow.className = 'todo-title-row';
   const title = document.createElement('input');
   title.type = 'text';
   title.className = 'todo-title';
-  title.value = item.title;
-  title.addEventListener('input', () => { item.title = title.value; });
-  titleRow.appendChild(title);
-  if (item.exported) {
-    const ex = document.createElement('span');
-    ex.className = 'exported-badge';
-    ex.textContent = 'exported';
-    titleRow.appendChild(ex);
-  }
+  title.value = td.title;
+  title.placeholder = 'Verb-first title';
+  title.addEventListener('input', () => { td.title = title.value; });
   const conf = document.createElement('span');
-  conf.className = `conf-badge conf-${item.confidence}`;
-  conf.textContent = item.confidence;
+  conf.className = `conf-badge conf-${td.confidence}`;
+  conf.textContent = td.confidence;
   conf.title = 'How sure Claude is that this is a real task';
-  titleRow.appendChild(conf);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'remove-todo';
+  remove.textContent = 'Remove';
+  remove.addEventListener('click', () => {
+    if (td.forTab != null) {
+      setTabDecision(topic, tabMap.get(td.forTab) || { id: td.forTab, title: '' }, topic.decision);
+    } else {
+      topic.todos = topic.todos.filter(x => x !== td);
+    }
+    render();
+  });
+  titleRow.append(title, conf, remove);
 
-  // Next action
   const nextRow = document.createElement('div');
   nextRow.className = 'next-row';
   nextRow.innerHTML = '<span class="next-label">Next:</span>';
   const next = document.createElement('input');
   next.type = 'text';
   next.className = 'todo-next';
-  next.value = item.next_action;
-  next.addEventListener('input', () => { item.next_action = next.value; });
+  next.value = td.next_action;
+  next.placeholder = 'The next physical action';
+  next.addEventListener('input', () => { td.next_action = next.value; });
   nextRow.appendChild(next);
 
-  // Dropdowns + meta
   const controls = document.createElement('div');
   controls.className = 'todo-controls';
-  const timeSel = makeSelect(TIMES, item.time, 'Time', v => { item.time = v; renderTodos(); });
-  timeSel.classList.add(`time-${item.time}`);
+  const timeSel = makeSelect(TIMES, td.time, 'Time', v => { td.time = v; render(); });
+  timeSel.classList.add(`time-${td.time}`);
   controls.append(
     timeSel,
-    makeSelect(FILTERS, item.filter, 'Filter', v => { item.filter = v; }),
-    makeSelect(CORE4, item.core4, 'Core 4 area', v => { item.core4 = v; renderTodos(); refresh(); })
+    makeSelect(FILTERS, td.filter, 'Filter', v => { td.filter = v; render(); }),
+    makeSelect(CORE4, td.core4, 'Core 4 area of this to-do', v => { td.core4 = v; render(); })
   );
-  const metaBits = [];
-  if (item.topic && item.id !== 'read-later') metaBits.push(`\u{1F4C1} ${item.topic}`);
-  if (item.est_min) metaBits.push(`~${item.est_min} min`);
-  if (item.due) metaBits.push(`due ${item.due}`);
-  if (metaBits.length) {
-    const meta = document.createElement('span');
-    meta.className = 'meta';
-    meta.textContent = metaBits.join(' · ');
-    controls.appendChild(meta);
+  const bits = [];
+  if (td.est_min) bits.push(`~${td.est_min} min`);
+  if (td.due) bits.push(`due ${td.due}`);
+  if (td.core4 === 'Work' && topic.core4 !== 'Work') bits.push('goes to the Work file');
+  if (td.core4 !== 'Work' && topic.core4 === 'Work') bits.push('goes to your personal list');
+  if (bits.length) {
+    const m = document.createElement('span');
+    m.className = 'meta';
+    m.textContent = bits.join(' · ');
+    controls.appendChild(m);
   }
+  card.append(titleRow, nextRow, controls);
 
-  body.append(titleRow, nextRow, controls);
-
-  if (item.how && (item.filter === 'Delegate' || item.filter === 'Automate')) {
+  if (td.how && (td.filter === 'Delegate' || td.filter === 'Automate')) {
     const how = document.createElement('div');
     how.className = 'todo-how';
-    how.innerHTML = `<strong>How:</strong> ${escHtml(item.how)}`;
-    body.appendChild(how);
+    how.innerHTML = `<strong>How:</strong> ${escHtml(td.how)}`;
+    card.appendChild(how);
   }
-  if (item.why) {
+  if (td.why) {
     const why = document.createElement('div');
     why.className = 'todo-why';
-    why.textContent = `Why: ${item.why}`;
-    body.appendChild(why);
+    why.textContent = `Why: ${td.why}`;
+    card.appendChild(why);
   }
-
-  const chips = document.createElement('div');
-  chips.className = 'tab-chips';
-  item.tab_ids.forEach(id => {
-    const tab = tabMap.get(id);
-    if (tab) chips.appendChild(makeChip(tab));
-  });
-  body.appendChild(chips);
-
-  card.append(cb, body);
   return card;
 }
 
@@ -259,28 +380,12 @@ function makeSelect(options, value, label, onChange) {
   return sel;
 }
 
-function makeChip(tab) {
-  const a = document.createElement('a');
-  a.className = 'tab-chip';
-  a.href = tab.url;
-  a.title = `${tab.title}\n${tab.url}`;
-  const fav = makeFavicon(tab);
-  if (fav) a.appendChild(fav);
-  const text = document.createElement('span');
-  text.className = 'chip-text';
-  text.textContent = getDomain(tab.url);
-  a.appendChild(text);
-  a.addEventListener('click', e => { e.preventDefault(); focusTab(tab); });
-  return a;
-}
-
-function makeFavicon(tab, cls) {
+function makeFavicon(tab) {
   const src = tab.favIconUrl || '';
   if (!/^(https:|data:image\/)/.test(src)) return null;
   const img = document.createElement('img');
   img.src = src;
   img.alt = '';
-  if (cls) img.className = cls;
   img.addEventListener('error', () => img.remove());
   return img;
 }
@@ -295,367 +400,207 @@ async function focusTab(tab) {
   }
 }
 
-// ── Bucket rendering ───────────────────────────────────────────────
+// ── Filters ────────────────────────────────────────────────────────
 
-function renderListed() {
-  if (!alreadyListed.length) return;
-  document.getElementById('listed-section').classList.remove('hidden');
-  const container = document.getElementById('listed-list');
-  const frag = document.createDocumentFragment();
-  let n = 0;
-  alreadyListed.forEach(a => a.tab_ids.forEach(id => {
-    n++;
-    frag.appendChild(makeTabRow(tabMap.get(id), {
-      selected: listedSelected,
-      note: `“${a.title}” matches: ${a.matches}`,
-      title: 'Close this tab with the captured tabs'
-    }));
-  }));
-  container.appendChild(frag);
-  document.getElementById('listed-hint').textContent = `(${n} tabs)`;
+document.getElementById('filter-decision').addEventListener('change', e => { filters.decision = e.target.value; render(); });
+document.getElementById('filter-area').addEventListener('change', e => { filters.area = e.target.value; render(); });
+document.getElementById('filter-old').addEventListener('change', e => { filters.old = e.target.checked; render(); });
+
+// ── Review & apply ─────────────────────────────────────────────────
+
+document.getElementById('btn-review').addEventListener('click', () => {
+  if (!applyStarted) frozenPlan = buildPlan(topics, tabMap);
+  showApply(true);
+  renderPlan();
+});
+
+document.getElementById('btn-back').addEventListener('click', () => {
+  if (applyStarted) return;
+  showApply(false);
+});
+
+function showApply(on) {
+  document.getElementById('content').classList.toggle('hidden', on);
+  document.getElementById('apply-view').classList.toggle('hidden', !on);
+  ['btn-review', 'filter-decision', 'filter-area', 'filter-old'].forEach(id => {
+    document.getElementById(id).disabled = on;
+  });
+  window.scrollTo(0, 0);
 }
 
-function renderReference() {
-  const container = document.getElementById('reference-list');
-  const frag = document.createDocumentFragment();
-  reference.forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
-    selected: refSelected,
-    note: withTopic(r.why, r.topic),
-    title: 'Bookmark this tab',
-    onChange: updateBookmarkButton
-  })));
-  if (!reference.length) frag.appendChild(emptyNote('Nothing here.'));
-  container.appendChild(frag);
-  document.getElementById('reference-hint').textContent = `(${reference.length})`;
-}
+function renderPlan() {
+  const p = frozenPlan;
+  const s = stamp();
+  p.files = p.files || { reminders: `tab-todos-${s}.json`, work: `tab-todos-work-${s}.md` };
+  const closeN = p.closeIds.length;
+  const mark = k => done[k] ? ' ✓' : '';
 
-function renderReadLater() {
-  const container = document.getElementById('readlater-list');
-  const frag = document.createDocumentFragment();
-  // Kept articles first (they belong to the "Read" to-do), then drop suggestions.
-  readLater.filter(r => r.keep).forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
-    note: withTopic('Kept: part of the “Read” to-do', r.topic)
-  })));
-  readLater.filter(r => !r.keep).forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
-    selected: dropSelected,
-    note: withTopic('Suggest dropping it', r.topic),
-    title: 'Close this tab with the captured tabs'
-  })));
-  if (!readLater.length) frag.appendChild(emptyNote('Nothing here.'));
-  container.appendChild(frag);
-  document.getElementById('readlater-hint').textContent = `(${readLater.length})`;
-}
+  const exportsList = [];
+  if (p.personal.length) {
+    exportsList.push(`<li>${plural(p.personal.length, 'personal to-do')} → Google Sheet rows, copied to the clipboard${mark('sheet')}
+      <button type="button" class="copy-btn" id="btn-copy">Copy for Google Sheet</button></li>`);
+    exportsList.push(`<li>${plural(p.personal.length, 'personal to-do')} → Reminders file <code>${p.files.reminders}</code>${mark('reminders')}</li>`);
+  }
+  if (p.work.length) {
+    exportsList.push(`<li>${plural(p.work.length, 'Work to-do')} → Work file <code>${p.files.work}</code>${mark('work')}</li>`);
+  }
+  if (!exportsList.length) exportsList.push('<li>No to-dos to export.</li>');
 
-function renderDone() {
-  const container = document.getElementById('done-list');
-  const frag = document.createDocumentFragment();
-  doneOrStale.forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
-    selected: doneSelected,
-    note: r.reason,
-    title: 'Close this tab with the captured tabs'
-  })));
-  if (!doneOrStale.length) frag.appendChild(emptyNote('Nothing here.'));
-  container.appendChild(frag);
-  document.getElementById('done-hint').textContent = `(${doneOrStale.length})`;
-}
+  document.getElementById('apply-plan').innerHTML = `
+    <div class="plan-step"><h3>1. Exports</h3><ul>${exportsList.join('')}</ul></div>
+    <div class="plan-step"><h3>2. Bookmarks</h3><ul>
+      ${closeN
+        ? `<li>${plural(closeN, 'tab')} into ${plural(p.folders.length, 'folder')} under “Tab Organizer — To-dos — &lt;date and time&gt;”${mark('bookmarks')}</li>`
+        : '<li>Nothing to bookmark.</li>'}
+    </ul></div>
+    <div class="plan-step"><h3>3. Tabs</h3><ul>
+      <li>${closeN ? `Close ${plural(closeN, 'tab')} once every bookmark is confirmed` : 'Close nothing'} · keep ${plural(p.keepCount, 'tab')} open${mark('closed')}</li>
+    </ul></div>`;
 
-// A tab row with an optional checkbox bound to `selected`.
-function makeTabRow(tab, { selected, note, title, onChange } = {}) {
-  const card = document.createElement('div');
-  card.className = 'tab-card';
-  card.dataset.cardId = tab.id;
-
-  if (selected) {
-    const cb = document.createElement('input');
-    cb.type = 'checkbox';
-    cb.checked = selected.has(tab.id);
-    cb.title = title || '';
-    card.classList.toggle('dimmed', !cb.checked);
-    cb.addEventListener('change', () => {
-      if (cb.checked) selected.add(tab.id); else selected.delete(tab.id);
-      card.classList.toggle('dimmed', !cb.checked);
-      if (onChange) onChange();
-      refresh();
+  const copy = document.getElementById('btn-copy');
+  if (copy) {
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(sheetTsv(p.personal, tabMap, isoDate(new Date())));
+        done.sheet = true;
+        renderPlan();
+        report([['ok', `Copied ${plural(p.personal.length, 'row')}. Paste them under your existing rows in the Sheet.`]], true);
+      } catch (err) {
+        report([['bad', `Copy failed: ${err.message}`]], true);
+      }
     });
-    card.appendChild(cb);
   }
+  const apply = document.getElementById('btn-apply');
+  const allDone = done.closed || (!closeN && !p.personal.length && !p.work.length);
+  apply.textContent = applyStarted && !done.closed ? 'Retry' : 'Apply';
+  apply.disabled = allDone;
+  document.getElementById('btn-back').disabled = applyStarted;
+}
 
-  const fav = makeFavicon(tab, 'tab-fav');
-  if (fav) card.appendChild(fav);
+document.getElementById('btn-apply').addEventListener('click', async () => {
+  const p = frozenPlan;
+  const lines = [];
+  const apply = document.getElementById('btn-apply');
+  apply.disabled = true;
+  applyStarted = true;
+  document.getElementById('btn-back').disabled = true;
 
-  const info = document.createElement('div');
-  info.className = 'tab-info';
-  const link = document.createElement('a');
-  link.className = 'tab-link';
-  link.href = tab.url;
-  link.innerHTML = `
-    <div class="tab-title" title="${escHtml(tab.title)}">${escHtml(tab.title)}</div>
-    <div class="tab-url" title="${escHtml(tab.url)}">${escHtml(getDomain(tab.url))}</div>`;
-  link.addEventListener('click', e => { e.preventDefault(); focusTab(tab); });
-  info.appendChild(link);
-  if (note) {
-    const n = document.createElement('div');
-    n.className = 'tab-note';
-    n.textContent = note;
-    info.appendChild(n);
+  // 1a. Clipboard first: it needs the click that started Apply.
+  let clip = null;
+  if (p.personal.length && !done.sheet) {
+    clip = navigator.clipboard.writeText(sheetTsv(p.personal, tabMap, isoDate(new Date())));
   }
-  card.appendChild(info);
-
-  const days = ageDays(tab.lastAccessed);
-  if (days !== null && days >= STALE_DAYS) {
-    const pill = document.createElement('span');
-    pill.className = 'pill pill-old';
-    pill.textContent = `${days} d old`;
-    pill.title = `Opened ~${days} days ago`;
-    card.appendChild(pill);
-  }
-  if (tab.pinned) {
-    const pill = document.createElement('span');
-    pill.className = 'pill';
-    pill.textContent = 'pinned';
-    card.appendChild(pill);
-  }
-  return card;
-}
-
-function withTopic(note, topic) {
-  return topic ? `${note} · \u{1F4C1} ${topic}` : note;
-}
-
-function emptyNote(text) {
-  const p = document.createElement('p');
-  p.className = 'empty-note';
-  p.textContent = text;
-  return p;
-}
-
-// ── State → sidebar ────────────────────────────────────────────────
-
-function closeCandidates() {
-  const ids = new Set();
-  items.filter(i => i.include && i.exported).forEach(i => i.tab_ids.forEach(id => ids.add(id)));
-  [dropSelected, doneSelected, listedSelected].forEach(set => set.forEach(id => ids.add(id)));
-  closedIds.forEach(id => ids.delete(id));
-  return [...ids];
-}
-
-function refresh() {
-  const toClose = closeCandidates().length;
-  document.getElementById('stat-tabs').textContent = totalTabs;
-  document.getElementById('stat-todos').textContent = items.filter(i => i.include).length;
-  document.getElementById('stat-close').textContent = toClose;
-
-  const btn = document.getElementById('btn-close');
-  btn.textContent = toClose
-    ? `✕ Close ${toClose} captured tab${toClose === 1 ? '' : 's'}`
-    : '✕ Close captured tabs';
-  btn.disabled = toClose === 0;
-  hideCloseConfirm();
-  updateBookmarkButton();
-}
-
-// Every tab is in exactly one section, so this is all tabs minus done/stale
-// minus unticked reference tabs.
-function bookmarkCount() {
-  return totalTabs - doneOrStale.length - (reference.length - refSelected.size);
-}
-
-function updateBookmarkButton() {
-  const n = bookmarkCount();
-  const btn = document.getElementById('btn-bookmark');
-  btn.textContent = n
-    ? `\u{1F516} Bookmark ${n} tab${n === 1 ? '' : 's'} by topic`
-    : '\u{1F516} Bookmark tabs by topic';
-  btn.disabled = n === 0;
-}
-
-function showActionStatus(msg, type = 'info') {
-  const el = document.getElementById('action-status');
-  el.textContent = msg;
-  el.className = `action-status ${type}`;
-  el.classList.remove('hidden');
-  clearTimeout(showActionStatus.timer);
-  showActionStatus.timer = setTimeout(() => el.classList.add('hidden'), 5000);
-}
-
-function markExported(list) {
-  list.forEach(i => { i.exported = true; });
-  renderTodos();
-  refresh();
-}
-
-// ── Exports ────────────────────────────────────────────────────────
-
-function urlsOf(item) {
-  return item.tab_ids.map(id => tabMap.get(id)?.url).filter(Boolean);
-}
-
-function personalIncluded() {
-  return sortItems(items.filter(i => i.include && i.core4 !== 'Work'));
-}
-
-function workIncluded() {
-  return sortItems(items.filter(i => i.include && i.core4 === 'Work'));
-}
-
-// Columns: Item, Area, Core 4, Source, Source date, Suggested time,
-// Suggested filter, How to delegate / automate, Next physical action,
-// Due / target, Est. min, Status, Your time, Your filter, Notes
-function sheetRow(item, today) {
-  return [
-    item.title, item.core4, item.core4, 'Chrome tab', today,
-    item.time, item.filter, item.how, item.next_action, item.due,
-    item.est_min ?? '', 'Open', '', '', urlsOf(item).join(' ')
-  ].map(cell).join('\t');
-}
-
-function cell(v) {
-  return String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
-}
-
-document.getElementById('btn-sheet').addEventListener('click', async () => {
-  const list = personalIncluded();
-  if (!list.length) return showActionStatus('No personal to-dos selected.', 'info');
-  const today = isoDate(new Date());
-  const tsv = list.map(i => sheetRow(i, today)).join('\n');
   try {
-    await navigator.clipboard.writeText(tsv);
-    markExported(list);
-    showActionStatus(`Copied ${list.length} row${list.length === 1 ? '' : 's'}. Paste under your existing rows in the Sheet.`, 'success');
+    if (clip) {
+      await clip;
+      done.sheet = true;
+      lines.push(['ok', `Copied ${plural(p.personal.length, 'Sheet row')} to the clipboard.`]);
+    }
+    // 1b. Files.
+    if (p.personal.length && !done.reminders) {
+      await saveFile(remindersJson(p.personal, tabMap), 'application/json', p.files.reminders);
+      done.reminders = true;
+      lines.push(['ok', `Saved ${p.files.reminders} (${plural(p.personal.length, 'item')}).`]);
+    }
+    if (p.work.length && !done.work) {
+      await saveFile(workMarkdown(p.work, tabMap, isoDate(new Date())), 'text/markdown', p.files.work);
+      done.work = true;
+      lines.push(['ok', `Saved ${p.files.work} (${plural(p.work.length, 'Work item')}).`]);
+    }
   } catch (err) {
-    showActionStatus('Copy failed: ' + err.message, 'error');
+    lines.push(['bad', `Export failed: ${err.message}. Nothing was bookmarked or closed.`]);
+    return finish(lines);
   }
+
+  // 2. Bookmarks, each read back.
+  if (p.closeIds.length && !done.bookmarks) {
+    const resp = await chrome.runtime.sendMessage({
+      action: 'bookmarkTodos', folders: p.folders, replaceFolderId: bookmarkFolderId
+    }).catch(err => ({ error: err.message }));
+    if (!resp || resp.error) {
+      lines.push(['bad', `Bookmarking failed: ${resp?.error ?? 'extension error'}. Nothing was closed.`]);
+      return finish(lines);
+    }
+    bookmarkFolderId = resp.parentId;
+    if (resp.failed.length || resp.confirmed.length !== p.closeIds.length) {
+      lines.push(['bad', `${plural(resp.failed.length || (p.closeIds.length - resp.confirmed.length), 'bookmark')} could not be confirmed. Nothing was closed. Retry replaces the partial folder.`]);
+      return finish(lines);
+    }
+    done.bookmarks = true;
+    lines.push(['ok', `${resp.confirmed.length} of ${plural(p.closeIds.length, 'bookmark')} confirmed in ${plural(p.folders.length, 'folder')}.`]);
+  }
+
+  // 3. Close only now.
+  if (p.closeIds.length && !done.closed) {
+    const resp = await chrome.runtime.sendMessage({ action: 'closeTabs', idsToClose: p.closeIds })
+      .catch(err => ({ error: err.message }));
+    if (!resp || resp.error) {
+      lines.push(['bad', `Closing tabs failed: ${resp?.error ?? 'extension error'}. Your bookmarks are saved.`]);
+      return finish(lines);
+    }
+    done.closed = true;
+    const gone = p.closeIds.length - resp.closed;
+    lines.push(['ok', `Closed ${plural(resp.closed, 'tab')}${gone ? ` (${gone} were already closed)` : ''} · ${plural(p.keepCount, 'tab')} still open.`]);
+  } else if (!p.closeIds.length) {
+    done.closed = true;
+  }
+  finish(lines);
 });
 
-document.getElementById('btn-reminders').addEventListener('click', async () => {
-  const list = personalIncluded();
-  if (!list.length) return showActionStatus('No personal to-dos selected.', 'info');
-  const payload = {
-    source: 'Tab Organizer',
-    generated_at: new Date().toISOString(),
-    items: list.map(i => {
-      const notes = [
-        i.next_action && `Next: ${i.next_action}`,
-        i.how && `How: ${i.how}`,
-        i.why && `Why: ${i.why}`,
-        ...urlsOf(i)
-      ].filter(Boolean).join('\n');
-      const out = {
-        title: i.title,
-        notes,
-        list: i.core4,
-        priority: PRIORITY[i.time] || 'low'
-      };
-      if (i.filter !== 'Do it myself') out.tags = [`#${i.filter.toLowerCase()}`];
-      out.due = i.due || null;
-      return out;
-    })
-  };
-  const ok = await download(JSON.stringify(payload, null, 2), 'application/json', `tab-todos-${stamp()}.json`);
-  if (ok) {
-    markExported(list);
-    showActionStatus(`Saved ${list.length} item${list.length === 1 ? '' : 's'} for Reminders to Downloads.`, 'success');
-  }
-});
-
-document.getElementById('btn-work').addEventListener('click', async () => {
-  const list = workIncluded();
-  if (!list.length) return showActionStatus('No Work to-dos selected.', 'info');
-  const lines = [`# Work to-dos from browser tabs — ${isoDate(new Date())}`, ''];
-  for (const i of list) {
-    const meta = [i.time, i.filter, i.est_min ? `~${i.est_min} min` : '', i.due ? `due ${i.due}` : '']
-      .filter(Boolean).join(' · ');
-    lines.push(`- [ ] **${md(i.title)}** (${meta})`);
-    if (i.next_action) lines.push(`  - Next: ${md(i.next_action)}`);
-    if (i.how) lines.push(`  - How: ${md(i.how)}`);
-    if (i.why) lines.push(`  - Why: ${md(i.why)}`);
-    i.tab_ids.forEach(id => {
-      const t = tabMap.get(id);
-      if (t) lines.push(`  - [${md(t.title)}](${t.url.replace(/\)/g, '%29')})`);
-    });
-  }
-  const ok = await download(lines.join('\n') + '\n', 'text/markdown', `tab-todos-work-${stamp()}.md`);
-  if (ok) {
-    markExported(list);
-    showActionStatus(`Saved ${list.length} Work item${list.length === 1 ? '' : 's'} to Downloads.`, 'success');
-  }
-});
-
-function md(s) {
-  return String(s ?? '').replace(/([\\[\]*_`])/g, '\\$1');
+function finish(lines) {
+  report(lines, false);
+  renderPlan();
 }
 
-function download(text, type, filename) {
-  return new Promise(resolve => {
+function report(lines, append) {
+  const box = document.getElementById('apply-report');
+  const html = lines.map(([cls, text]) => `<div class="${cls}">${cls === 'ok' ? '✓' : cls === 'bad' ? '✗' : '·'} ${escHtml(text)}</div>`).join('');
+  box.innerHTML = append ? box.innerHTML + html : html;
+  box.classList.remove('hidden');
+}
+
+// Starts a download and waits until Chrome reports it complete.
+function saveFile(text, type, filename) {
+  return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(new Blob([text], { type }));
-    chrome.downloads.download({ url, filename }, downloadId => {
-      // Defer revoke so Chrome has finished reading the blob off the object URL
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    chrome.downloads.download({ url, filename }, async downloadId => {
       if (chrome.runtime.lastError || !downloadId) {
-        showActionStatus('Download failed: ' + (chrome.runtime.lastError?.message ?? 'unknown error'), 'error');
-        resolve(false);
-      } else {
-        resolve(true);
+        URL.revokeObjectURL(url);
+        return reject(new Error(chrome.runtime.lastError?.message ?? `could not save ${filename}`));
+      }
+      try {
+        for (let i = 0; i < 100; i++) { // up to ~30 s
+          const [item] = await chrome.downloads.search({ id: downloadId });
+          if (item?.state === 'complete') return resolve();
+          if (item?.state === 'interrupted') return reject(new Error(`${filename} was interrupted (${item.error || 'unknown'})`));
+          await new Promise(r => setTimeout(r, 300));
+        }
+        reject(new Error(`${filename} did not finish saving`));
+      } finally {
+        URL.revokeObjectURL(url);
       }
     });
   });
 }
 
-// ── Bookmarks ──────────────────────────────────────────────────────
+// ── Helpers ────────────────────────────────────────────────────────
 
-document.getElementById('btn-bookmark').addEventListener('click', async () => {
-  if (!bookmarkCount()) return;
-  const excludedIds = reference.map(r => r.tab_id).filter(id => !refSelected.has(id));
-  const btn = document.getElementById('btn-bookmark');
-  btn.disabled = true;
-  showActionStatus('Bookmarking...', 'info');
-  const response = await chrome.runtime.sendMessage({ action: 'bookmarkTodos', excludedIds });
-  if (!response || response.error) {
-    showActionStatus('Bookmark error: ' + (response?.error ?? 'Extension error — try again.'), 'error');
-  } else {
-    const n = response.count ?? 0;
-    const f = response.folders ?? 0;
-    showActionStatus(`Bookmarked ${n} tab${n === 1 ? '' : 's'} in ${f} topic folder${f === 1 ? '' : 's'} under “Tab Organizer — To-dos”.`, 'success');
-  }
-  updateBookmarkButton();
-});
-
-// ── Close (with in-page confirmation) ──────────────────────────────
-
-document.getElementById('btn-close').addEventListener('click', () => {
-  const ids = closeCandidates();
-  if (!ids.length) return;
-  const open = totalTabs - closedIds.size - ids.length;
-  document.getElementById('close-confirm-text').textContent =
-    `Close ${ids.length} tab${ids.length === 1 ? '' : 's'}? ${open} other tab${open === 1 ? '' : 's'} from this run stay open.`;
-  document.getElementById('close-confirm').classList.remove('hidden');
-  document.getElementById('btn-close').disabled = true;
-});
-
-document.getElementById('btn-close-no').addEventListener('click', () => {
-  hideCloseConfirm();
-  document.getElementById('btn-close').disabled = closeCandidates().length === 0;
-});
-
-document.getElementById('btn-close-yes').addEventListener('click', async () => {
-  const idsToClose = closeCandidates();
-  hideCloseConfirm();
-  if (!idsToClose.length) return;
-  const response = await chrome.runtime.sendMessage({ action: 'closeTabs', idsToClose });
-  if (!response || response.error) {
-    showActionStatus('Error closing tabs: ' + (response?.error ?? 'Extension error — try again.'), 'error');
-  } else {
-    idsToClose.forEach(id => closedIds.add(id));
-    showActionStatus(`Closed ${response.closed} tab${response.closed === 1 ? '' : 's'}.`, 'success');
-  }
-  refresh();
-});
-
-function hideCloseConfirm() {
-  document.getElementById('close-confirm').classList.add('hidden');
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? '' : 's'}`;
 }
 
-// ── Helpers ────────────────────────────────────────────────────────
+function ago(days) {
+  if (days === 0) return 'today';
+  if (days < 14) return `${plural(days, 'day')} ago`;
+  if (days < 60) return `${plural(Math.round(days / 7), 'week')} ago`;
+  return `${plural(Math.round(days / 30), 'month')} ago`;
+}
+
+function shortAge(days) {
+  if (days < 14) return `${days} d`;
+  if (days < 60) return `${Math.round(days / 7)} wk`;
+  return `${Math.round(days / 30)} mo`;
+}
 
 function isoDate(d) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -682,6 +627,13 @@ function getDomain(url) {
   } catch {
     return url;
   }
+}
+
+function emptyNote(text) {
+  const p = document.createElement('p');
+  p.className = 'empty-note';
+  p.textContent = text;
+  return p;
 }
 
 function showError(msg) {

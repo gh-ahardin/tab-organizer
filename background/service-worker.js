@@ -25,7 +25,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'bookmarkTodos') {
-    handleBookmarkTodos(message.excludedIds).then(sendResponse).catch(err => {
+    handleBookmarkTodos(message.folders, message.replaceFolderId).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
@@ -199,39 +199,66 @@ async function getGroupNames(tabs) {
   return names;
 }
 
-// Bookmarks every tab from the run except Done or stale (and any Reference
-// tabs the user unticked), one subfolder per topic. Topics with a single tab
-// go into "Other", as in the end-of-day mode.
-async function handleBookmarkTodos(excludedIds) {
-  const { todoResult, todoTabData } = await chrome.storage.session.get(['todoResult', 'todoTabData']);
-  if (!todoResult || !todoTabData) {
+// Apply step 2 of the To-dos review: bookmark the tabs the page is about to
+// close, one subfolder per topic ({ title, tabIds }), then read every
+// bookmark back to confirm it exists. Tab data comes from session storage, so
+// the page can only bookmark tabs from this run. `replaceFolderId` (a retry)
+// removes the earlier, partial folder first so nothing is duplicated.
+async function handleBookmarkTodos(folders, replaceFolderId) {
+  const { todoTabData } = await chrome.storage.session.get('todoTabData');
+  if (!todoTabData) {
     return { error: 'Session data expired. Please re-run Find to-dos from the toolbar.' };
   }
-  const excluded = new Set(Array.isArray(excludedIds) ? excludedIds : []);
-  const tabMap = new Map(todoTabData.map(t => [t.id, t]));
-  const byTopic = new Map();
-  const add = (id, topic) => {
-    const tab = tabMap.get(id);
-    if (!tab) return;
-    const name = topic || 'Other';
-    if (!byTopic.has(name)) byTopic.set(name, []);
-    byTopic.get(name).push(tab);
-  };
-  (todoResult.todos || []).forEach(t => (t.tab_ids || []).forEach(id => add(id, t.topic)));
-  (todoResult.already_listed || []).forEach(t => (t.tab_ids || []).forEach(id => add(id, t.topic)));
-  (todoResult.read_later || []).forEach(r => add(r.tab_id, r.topic));
-  (todoResult.reference || []).forEach(r => { if (!excluded.has(r.tab_id)) add(r.tab_id, r.topic); });
-
-  const other = byTopic.get('Other') || [];
-  byTopic.delete('Other');
-  const folders = [];
-  for (const [title, tabs] of byTopic) {
-    if (tabs.length > 1) folders.push({ title, tabs });
-    else other.push(...tabs);
+  if (replaceFolderId) {
+    await chrome.bookmarks.removeTree(String(replaceFolderId)).catch(() => {});
   }
-  folders.sort((a, b) => b.tabs.length - a.tabs.length || a.title.localeCompare(b.title));
-  if (other.length) folders.push({ title: 'Other', tabs: other });
+  const tabMap = new Map(todoTabData.map(t => [t.id, t]));
 
-  const count = await createBookmarkTree('Tab Organizer — To-dos', folders);
-  return { success: true, count, folders: folders.length };
+  const stamp = new Date().toLocaleString('en-US', {
+    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+  });
+  const parent = await chrome.bookmarks.create({ title: `Tab Organizer — To-dos — ${stamp}` });
+
+  const made = [];   // { tabId, bookmarkId }
+  const failed = []; // tab IDs
+  for (const f of Array.isArray(folders) ? folders : []) {
+    const tabs = (Array.isArray(f?.tabIds) ? f.tabIds : []).map(id => tabMap.get(id)).filter(Boolean);
+    if (!tabs.length) continue;
+    let folderId;
+    try {
+      folderId = (await chrome.bookmarks.create({
+        parentId: parent.id, title: String(f.title || 'Other').slice(0, 120)
+      })).id;
+    } catch {
+      failed.push(...tabs.map(t => t.id));
+      continue;
+    }
+    const results = await Promise.allSettled(tabs.map(tab =>
+      chrome.bookmarks.create({ parentId: folderId, title: tab.title, url: tab.url })));
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') made.push({ tabId: tabs[i].id, bookmarkId: r.value.id });
+      else failed.push(tabs[i].id);
+    });
+  }
+
+  // Verify: read every bookmark back.
+  const confirmed = [];
+  for (let i = 0; i < made.length; i += 200) {
+    const slice = made.slice(i, i + 200);
+    // One missing ID makes a batch lookup reject, so fall back to one by one.
+    let found = await chrome.bookmarks.get(slice.map(m => m.bookmarkId)).catch(() => null);
+    if (!found) {
+      found = (await Promise.all(slice.map(m =>
+        chrome.bookmarks.get(m.bookmarkId).then(r => r[0]).catch(() => null)))).filter(Boolean);
+    }
+    const byId = new Map(found.map(b => [b.id, b]));
+    // Chrome may store a URL slightly differently than given, so existence
+    // with a URL is the check.
+    slice.forEach(m => {
+      if (byId.get(m.bookmarkId)?.url) confirmed.push(m.tabId);
+      else failed.push(m.tabId);
+    });
+  }
+
+  return { success: true, parentId: parent.id, confirmed, failed };
 }

@@ -14,42 +14,43 @@
       <h1>Tabs &rarr; To-dos</h1>
     </div>
 
-    <div class="stats-row hidden" id="stats-row">
-      <div class="stat"><span id="stat-tabs">—</span><small>tabs</small></div>
-      <div class="stat"><span id="stat-todos">—</span><small>to-dos</small></div>
-      <div class="stat"><span id="stat-close">—</span><small>to close</small></div>
+    <div id="tally" class="tally hidden">
+      <div class="tally-total" id="tally-total"></div>
+      <div class="tally-row"><span class="dot dot-todo"></span><span class="tally-label">To-do</span><span id="tally-todo"></span></div>
+      <div class="tally-row"><span class="dot dot-save_close"></span><span class="tally-label">Save &amp; close</span><span id="tally-save_close"></span></div>
+      <div class="tally-row"><span class="dot dot-keep_open"></span><span class="tally-label">Keep open</span><span id="tally-keep_open"></span></div>
+      <div class="tally-check" id="tally-check"></div>
+      <div class="tally-todos" id="tally-todos"></div>
+    </div>
+
+    <div class="filters hidden" id="filters">
+      <label>Show
+        <select id="filter-decision">
+          <option value="all">All decisions</option>
+          <option value="todo">To-do</option>
+          <option value="save_close">Save &amp; close</option>
+          <option value="keep_open">Keep open</option>
+        </select>
+      </label>
+      <label>Area
+        <select id="filter-area">
+          <option value="all">All areas</option>
+          <option>Body</option><option>Being</option><option>Balance</option><option>Business</option><option>Work</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" id="filter-old"> Only topics older than 30 days</label>
     </div>
 
     <div class="action-panel">
-      <div class="panel-label">Export (personal items)</div>
-      <button id="btn-sheet" class="action-btn btn-green" disabled>&#128203; Copy for Google Sheet</button>
-      <button id="btn-reminders" class="action-btn btn-green" disabled>&#8659; Download for Reminders</button>
-      <div class="panel-label">Export (Work items)</div>
-      <button id="btn-work" class="action-btn btn-indigo" disabled>&#8659; Download Work items (.md)</button>
+      <button id="btn-review" class="action-btn btn-indigo" disabled>Review &amp; apply &rarr;</button>
+      <p class="hint">Nothing is exported, bookmarked or closed until you confirm on the Apply screen.</p>
     </div>
-
-    <div class="action-panel">
-      <div class="panel-label">Tabs</div>
-      <button id="btn-bookmark" class="action-btn btn-indigo" disabled>&#128278; Bookmark tabs by topic</button>
-      <button id="btn-close" class="action-btn btn-red" disabled>&#10005; Close captured tabs</button>
-      <div id="close-confirm" class="close-confirm hidden">
-        <p id="close-confirm-text"></p>
-        <div class="confirm-row">
-          <button id="btn-close-yes" class="confirm-yes">Yes, close them</button>
-          <button id="btn-close-no" class="confirm-no">Cancel</button>
-        </div>
-      </div>
-      <p class="hint">Bookmarks every tab except Done or stale, one folder per topic (&#128193;).</p>
-      <p class="hint" id="close-hint">Export your included to-dos first: only tabs whose to-do was exported, plus the done / stale tabs you leave selected, get closed.</p>
-    </div>
-
-    <div id="action-status" class="action-status hidden"></div>
   </div>
 
   <div class="main">
     <div id="loading-state" class="center-msg">
       <div class="spinner"></div>
-      <p>Loading to-dos...</p>
+      <p>Loading topics...</p>
     </div>
 
     <div id="error-state" class="center-msg hidden">
@@ -58,41 +59,25 @@
 
     <div id="content" class="hidden">
       <div id="warnings" class="warnings hidden"></div>
-
-      <section id="todos-section">
-        <h2>To-dos <small id="todos-hint"></small></h2>
+      <section>
+        <h2>Personal <small id="personal-hint"></small></h2>
         <div id="personal-list"></div>
       </section>
-
-      <section id="work-section">
+      <section>
         <h2>Work <small id="work-hint"></small></h2>
-        <p class="section-note">Kept apart from your personal list. Exported only by &ldquo;Download Work items&rdquo;.</p>
+        <p class="section-note">Work to-dos go only to the Work file, never to your personal list.</p>
         <div id="work-list"></div>
       </section>
+    </div>
 
-      <section id="listed-section" class="hidden">
-        <h2>Already on your list <small id="listed-hint"></small></h2>
-        <p class="section-note">Matched your pasted list, so no new to-do. Selected tabs are closed with the captured tabs.</p>
-        <div id="listed-list"></div>
-      </section>
-
-      <section id="reference-section">
-        <h2>Reference <small id="reference-hint"></small></h2>
-        <p class="section-note">Worth keeping, not a task. Untick any you don't want bookmarked; these are never closed from here.</p>
-        <div id="reference-list"></div>
-      </section>
-
-      <section id="readlater-section">
-        <h2>Read later <small id="readlater-hint"></small></h2>
-        <p class="section-note">Kept articles are bundled into one &ldquo;Read&rdquo; to-do above. Ones Claude suggests dropping are selected for closing.</p>
-        <div id="readlater-list"></div>
-      </section>
-
-      <section id="done-section">
-        <h2>Done or stale <small id="done-hint"></small></h2>
-        <p class="section-note">Looks finished or abandoned. Selected tabs are closed with the captured tabs.</p>
-        <div id="done-list"></div>
-      </section>
+    <div id="apply-view" class="hidden">
+      <h2>Review &amp; apply</h2>
+      <div id="apply-plan"></div>
+      <div class="apply-buttons" id="apply-buttons">
+        <button id="btn-back" class="confirm-no">&larr; Back</button>
+        <button id="btn-apply" class="confirm-yes">Apply</button>
+      </div>
+      <div id="apply-report" class="apply-report hidden"></div>
     </div>
   </div>
 
