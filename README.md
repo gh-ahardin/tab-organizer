@@ -21,7 +21,7 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 - **Priority-aware**: list your priorities in the popup (remembered between runs); tabs that serve them become to-dos, and clusters of tabs on one topic become one project to-do instead of reading
 - **No duplicates**: paste your current list in the popup and matching to-dos are left out
 - **Exports**: tab-separated rows for your Google Sheet, a JSON file for Apple Reminders, and a separate Markdown file of Work items
-- **Bookmark reference tabs** into a "Tab Organizer — To-dos — <timestamp>" folder
+- **Bookmarks by topic**: every tab except Done or stale is saved into a "Tab Organizer — To-dos — <timestamp>" folder with one subfolder per topic (one-tab topics go into Other), like the end-of-day mode
 - **Close only what was captured**: tabs whose to-do you exported, plus the done / stale tabs you leave selected, after a confirmation step on the page
 
 ## Install (unpacked)
@@ -46,7 +46,7 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 3. Click **Find to-dos in my tabs** (a few hundred tabs take a minute or two) — a review tab opens
 4. Edit titles, next actions, time, filter and area; untick anything you don't want
 5. Export: **Copy for Google Sheet** (personal items), **Download for Reminders** (personal items), **Download Work items**
-6. Optionally **Bookmark reference tabs**, then **Close captured tabs** and confirm
+6. Optionally **Bookmark tabs by topic** (untick any Reference tabs you don't want), then **Close captured tabs** and confirm
 
 **Google Sheet columns** (pasted without a header, in this order): Item, Area, Core 4, Source, Source date, Suggested time, Suggested filter, How to delegate / automate, Next physical action, Due / target, Est. min, Status, Your time, Your filter, Notes. Source is `Chrome tab`, Source date is today, Status is `Open`, Your time and Your filter are left empty, and Notes holds the tab URLs.
 
@@ -75,7 +75,7 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 
 The extension's service worker collects your open tabs (titles + URLs), sends them to the Claude API (`claude-sonnet-5-5`) with your stated goal, and receives structured JSON (via a tool call) describing the groups, the top 10, and a summary.
 
-In Tabs → To-dos mode it also sends, for each tab, how many days ago it was last opened, its tab group name, and whether it is pinned. Tabs are classified in batches of about 100, in parallel; a batch that fails is split and retried, and tabs that still can't be classified are put under Reference rather than dropped. A final call merges duplicate to-dos across batches, moves saved articles that belong together (or belong to a to-do) out of Read later, and drops to-dos already on your pasted list. Every result is validated: unknown tab IDs are dropped, field values are checked, and every tab ends up in exactly one section. Your API key is stored locally via `chrome.storage.local` and is sent only to `api.anthropic.com` — never to any other service.
+In Tabs → To-dos mode it also sends, for each tab, how many days ago it was last opened, its tab group name, and whether it is pinned. Tabs are classified in batches of about 100, in parallel; a batch that fails is split and retried, and tabs that still can't be classified are put under Reference rather than dropped. A final call merges duplicate to-dos across batches, moves saved articles that belong together (or belong to a to-do) out of Read later, unifies topic labels that different batches spelled differently, and drops to-dos already on your pasted list. Every result is validated: unknown tab IDs are dropped, field values are checked, and every tab ends up in exactly one section. Your API key is stored locally via `chrome.storage.local` and is sent only to `api.anthropic.com` — never to any other service.
 
 ## Permissions
 

@@ -24,8 +24,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
 
-  if (message.action === 'bookmarkTodoRefs') {
-    handleBookmarkTodoRefs(message.tabIds).then(sendResponse).catch(err => {
+  if (message.action === 'bookmarkTodos') {
+    handleBookmarkTodos(message.excludedIds).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
@@ -199,18 +199,39 @@ async function getGroupNames(tabs) {
   return names;
 }
 
-async function handleBookmarkTodoRefs(tabIds) {
+// Bookmarks every tab from the run except Done or stale (and any Reference
+// tabs the user unticked), one subfolder per topic. Topics with a single tab
+// go into "Other", as in the end-of-day mode.
+async function handleBookmarkTodos(excludedIds) {
   const { todoResult, todoTabData } = await chrome.storage.session.get(['todoResult', 'todoTabData']);
   if (!todoResult || !todoTabData) {
     return { error: 'Session data expired. Please re-run Find to-dos from the toolbar.' };
   }
-  // Only tabs the analysis put under Reference can be bookmarked here.
-  const allowed = new Set((todoResult.reference || []).map(r => r.tab_id));
+  const excluded = new Set(Array.isArray(excludedIds) ? excludedIds : []);
   const tabMap = new Map(todoTabData.map(t => [t.id, t]));
-  const tabs = (Array.isArray(tabIds) ? tabIds : [])
-    .filter(id => allowed.has(id))
-    .map(id => tabMap.get(id))
-    .filter(Boolean);
-  const count = await createBookmarkTree('Tab Organizer — To-dos', [{ title: null, tabs }]);
-  return { success: true, count };
+  const byTopic = new Map();
+  const add = (id, topic) => {
+    const tab = tabMap.get(id);
+    if (!tab) return;
+    const name = topic || 'Other';
+    if (!byTopic.has(name)) byTopic.set(name, []);
+    byTopic.get(name).push(tab);
+  };
+  (todoResult.todos || []).forEach(t => (t.tab_ids || []).forEach(id => add(id, t.topic)));
+  (todoResult.already_listed || []).forEach(t => (t.tab_ids || []).forEach(id => add(id, t.topic)));
+  (todoResult.read_later || []).forEach(r => add(r.tab_id, r.topic));
+  (todoResult.reference || []).forEach(r => { if (!excluded.has(r.tab_id)) add(r.tab_id, r.topic); });
+
+  const other = byTopic.get('Other') || [];
+  byTopic.delete('Other');
+  const folders = [];
+  for (const [title, tabs] of byTopic) {
+    if (tabs.length > 1) folders.push({ title, tabs });
+    else other.push(...tabs);
+  }
+  folders.sort((a, b) => b.tabs.length - a.tabs.length || a.title.localeCompare(b.title));
+  if (other.length) folders.push({ title: 'Other', tabs: other });
+
+  const count = await createBookmarkTree('Tab Organizer — To-dos', folders);
+  return { success: true, count, folders: folders.length };
 }

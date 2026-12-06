@@ -13,7 +13,7 @@ let doneOrStale = [];
 let alreadyListed = [];
 let totalTabs = 0;
 
-const refSelected = new Set();     // reference tabs to bookmark
+const refSelected = new Set();     // reference tabs to bookmark (other tabs are always bookmarked, except done/stale)
 const dropSelected = new Set();    // read-later tabs to close (keep=false)
 const doneSelected = new Set();    // done/stale tabs to close
 const listedSelected = new Set();  // tabs of to-dos already on the user's list
@@ -207,6 +207,7 @@ function makeTodoCard(item) {
     makeSelect(CORE4, item.core4, 'Core 4 area', v => { item.core4 = v; renderTodos(); refresh(); })
   );
   const metaBits = [];
+  if (item.topic && item.id !== 'read-later') metaBits.push(`\u{1F4C1} ${item.topic}`);
   if (item.est_min) metaBits.push(`~${item.est_min} min`);
   if (item.due) metaBits.push(`due ${item.due}`);
   if (metaBits.length) {
@@ -319,7 +320,7 @@ function renderReference() {
   const frag = document.createDocumentFragment();
   reference.forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
     selected: refSelected,
-    note: r.why,
+    note: withTopic(r.why, r.topic),
     title: 'Bookmark this tab',
     onChange: updateBookmarkButton
   })));
@@ -333,11 +334,11 @@ function renderReadLater() {
   const frag = document.createDocumentFragment();
   // Kept articles first (they belong to the "Read" to-do), then drop suggestions.
   readLater.filter(r => r.keep).forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
-    note: 'Kept: part of the “Read” to-do'
+    note: withTopic('Kept: part of the “Read” to-do', r.topic)
   })));
   readLater.filter(r => !r.keep).forEach(r => frag.appendChild(makeTabRow(tabMap.get(r.tab_id), {
     selected: dropSelected,
-    note: 'Suggest dropping it',
+    note: withTopic('Suggest dropping it', r.topic),
     title: 'Close this tab with the captured tabs'
   })));
   if (!readLater.length) frag.appendChild(emptyNote('Nothing here.'));
@@ -417,6 +418,10 @@ function makeTabRow(tab, { selected, note, title, onChange } = {}) {
   return card;
 }
 
+function withTopic(note, topic) {
+  return topic ? `${note} · \u{1F4C1} ${topic}` : note;
+}
+
 function emptyNote(text) {
   const p = document.createElement('p');
   p.className = 'empty-note';
@@ -449,12 +454,18 @@ function refresh() {
   updateBookmarkButton();
 }
 
+// Every tab is in exactly one section, so this is all tabs minus done/stale
+// minus unticked reference tabs.
+function bookmarkCount() {
+  return totalTabs - doneOrStale.length - (reference.length - refSelected.size);
+}
+
 function updateBookmarkButton() {
-  const n = refSelected.size;
+  const n = bookmarkCount();
   const btn = document.getElementById('btn-bookmark');
   btn.textContent = n
-    ? `\u{1F516} Bookmark ${n} reference tab${n === 1 ? '' : 's'}`
-    : '\u{1F516} Bookmark reference tabs';
+    ? `\u{1F516} Bookmark ${n} tab${n === 1 ? '' : 's'} by topic`
+    : '\u{1F516} Bookmark tabs by topic';
   btn.disabled = n === 0;
 }
 
@@ -593,17 +604,18 @@ function download(text, type, filename) {
 // ── Bookmarks ──────────────────────────────────────────────────────
 
 document.getElementById('btn-bookmark').addEventListener('click', async () => {
-  const tabIds = [...refSelected];
-  if (!tabIds.length) return;
+  if (!bookmarkCount()) return;
+  const excludedIds = reference.map(r => r.tab_id).filter(id => !refSelected.has(id));
   const btn = document.getElementById('btn-bookmark');
   btn.disabled = true;
   showActionStatus('Bookmarking...', 'info');
-  const response = await chrome.runtime.sendMessage({ action: 'bookmarkTodoRefs', tabIds });
+  const response = await chrome.runtime.sendMessage({ action: 'bookmarkTodos', excludedIds });
   if (!response || response.error) {
     showActionStatus('Bookmark error: ' + (response?.error ?? 'Extension error — try again.'), 'error');
   } else {
-    const n = response.count ?? tabIds.length;
-    showActionStatus(`Bookmarked ${n} tab${n === 1 ? '' : 's'} under “Tab Organizer — To-dos”.`, 'success');
+    const n = response.count ?? 0;
+    const f = response.folders ?? 0;
+    showActionStatus(`Bookmarked ${n} tab${n === 1 ? '' : 's'} in ${f} topic folder${f === 1 ? '' : 's'} under “Tab Organizer — To-dos”.`, 'success');
   }
   updateBookmarkButton();
 });

@@ -30,7 +30,7 @@
 
     <div class="action-panel">
       <div class="panel-label">Tabs</div>
-      <button id="btn-bookmark" class="action-btn btn-indigo" disabled>&#128278; Bookmark reference tabs</button>
+      <button id="btn-bookmark" class="action-btn btn-indigo" disabled>&#128278; Bookmark tabs by topic</button>
       <button id="btn-close" class="action-btn btn-red" disabled>&#10005; Close captured tabs</button>
       <div id="close-confirm" class="close-confirm hidden">
         <p id="close-confirm-text"></p>
@@ -39,6 +39,7 @@
           <button id="btn-close-no" class="confirm-no">Cancel</button>
         </div>
       </div>
+      <p class="hint">Bookmarks every tab except Done or stale, one folder per topic (&#128193;).</p>
       <p class="hint" id="close-hint">Export your included to-dos first: only tabs whose to-do was exported, plus the done / stale tabs you leave selected, get closed.</p>
     </div>
 
@@ -77,7 +78,7 @@
 
       <section id="reference-section">
         <h2>Reference <small id="reference-hint"></small></h2>
-        <p class="section-note">Worth keeping, not a task. Selected tabs are bookmarked; these are never closed from here.</p>
+        <p class="section-note">Worth keeping, not a task. Untick any you don't want bookmarked; these are never closed from here.</p>
         <div id="reference-list"></div>
       </section>
 
