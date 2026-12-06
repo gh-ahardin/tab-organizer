@@ -433,3 +433,42 @@
 .apply-report .ok { color: #065f46; }
 .apply-report .bad { color: #991b1b; font-weight: 500; }
 .apply-report .info { color: #4b5563; }
+
+/* ── Stale ── */
+.dot-stale { background: #d1d5db; }
+.topic-card.d-stale { border-left-color: #d1d5db; background: #fafafa; }
+.topic-card.d-stale .topic-name { color: #9ca3af; text-decoration: line-through; }
+.topic-card.d-stale .topic-summary { color: #9ca3af; }
+.seg button[aria-pressed="true"].v-stale { background: #9ca3af; color: #fff; }
+.tab-row.is-stale a { color: #9ca3af; text-decoration: line-through; }
+.tab-row.is-stale img { opacity: 0.4; filter: grayscale(1); }
+.todo-card.not-exported { opacity: 0.55; }
+
+/* Remove prompt, notes and warnings on a card */
+.remove-ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  color: #991b1b;
+}
+.remove-ask span { flex-basis: 100%; }
+.ask-btn {
+  font-size: 11px;
+  font-family: inherit;
+  padding: 3px 9px;
+  border: 1px solid #d0d5dd;
+  border-radius: 5px;
+  background: #fff;
+  color: #374151;
+  cursor: pointer;
+}
+.ask-btn:hover { background: #f3f4f6; }
+.topic-note { margin-top: 6px; font-size: 12px; color: #065f46; }
+.topic-warn { margin-top: 6px; font-size: 12px; color: #92400e; background: #fffbeb; border: 1px solid #fcd34d; border-radius: 6px; padding: 4px 8px; }
+.plan-step li.warn { color: #92400e; }

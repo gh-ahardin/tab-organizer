@@ -1,11 +1,12 @@
 import { CORE4, TIMES, FILTERS, ageDays, topicTimeRank } from '../lib/todo-client.js';
 import {
-  DECISION_LABEL, tabDecision, setTabDecision, setTopicDecision, effectiveTodos,
+  DECISIONS, DECISION_LABEL, initTopic, tabDecision, setTabDecision, setTopicDecision, effectiveTodos,
+  exportTodos, isExported, tabsFreedByRemoving, removeTodo,
   tally, buildPlan, sheetTsv, remindersJson, workMarkdown
 } from '../lib/todo-plan.js';
 
-const DECISIONS = ['todo', 'save_close', 'keep_open'];
-const DECISION_RANK = { todo: 0, save_close: 1, keep_open: 2 };
+const DECISION_RANK = { todo: 0, save_close: 1, keep_open: 2, stale: 3 };
+const REMOVE_CHOICES = ['save_close', 'stale', 'keep_open'];
 const OLD_DAYS = 30;
 
 let tabMap = new Map();
@@ -16,7 +17,8 @@ const filters = { decision: 'all', area: 'all', old: false };
 // Apply progress, so a retry skips the steps that already succeeded.
 let frozenPlan = null;
 const done = { sheet: false, reminders: false, work: false, bookmarks: false, closed: false };
-let bookmarkFolderId = null;
+let bookmarkFolderIds = [];
+let removing = null; // the to-do whose Remove prompt is open
 let applyStarted = false;
 
 // ── Load ───────────────────────────────────────────────────────────
@@ -34,14 +36,7 @@ async function init() {
   }
 
   tabMap = new Map(stored.todoTabData.map(t => [t.id, t]));
-  topics = result.topics.map(t => ({
-    ...t,
-    tab_ids: (t.tab_ids || []).filter(id => tabMap.has(id)),
-    todos: (t.todos || []).map(td => ({ ...td })),
-    already_listed: t.already_listed || [],
-    decision: t.decision || t.suggested || 'keep_open',
-    overrides: {}
-  })).filter(t => t.tab_ids.length);
+  topics = result.topics.map(t => initTopic(t, tabMap)).filter(t => t.tab_ids.length);
 
   if (Array.isArray(result.warnings) && result.warnings.length) {
     const box = document.getElementById('warnings');
@@ -109,7 +104,7 @@ function renderTally() {
     document.getElementById(`tally-${d}`).textContent = `${plural(t[d].topics, 'topic')} · ${plural(t[d].tabs, 'tab')}`;
   }
   const check = document.getElementById('tally-check');
-  const sum = t.todo.tabs + t.save_close.tabs + t.keep_open.tabs;
+  const sum = DECISIONS.reduce((n, d) => n + t[d].tabs, 0);
   check.textContent = t.sumOk ? `= ${plural(sum, 'tab')} ✓` : `Unaccounted: ${t.tabs - sum} tabs`;
   check.classList.toggle('bad', !t.sumOk);
   const items = t.personalTodos + t.workTodos;
@@ -176,9 +171,23 @@ function makeTopicCard(topic) {
   row.className = 'decision-row';
   row.append('Decision:', makeSeg(topic.decision, false, d => {
     setTopicDecision(topic, d, tabMap);
+    topic.note = '';
+    removing = null;
     render();
   }));
   card.appendChild(row);
+  if (topic.note) {
+    const n = document.createElement('div');
+    n.className = 'topic-note';
+    n.textContent = topic.note;
+    card.appendChild(n);
+  }
+  if (topic.decision === 'todo' && !exportTodos(topic).length) {
+    const w = document.createElement('div');
+    w.className = 'topic-warn';
+    w.textContent = '⚠ To-do with nothing to export: its tabs will still be saved & closed. Add a to-do or choose another decision.';
+    card.appendChild(w);
+  }
 
   // To-dos
   const todos = effectiveTodos(topic);
@@ -187,7 +196,9 @@ function makeTopicCard(topic) {
     box.className = 'todos-box';
     const label = document.createElement('div');
     label.className = 'todos-box-label';
-    label.textContent = 'To-dos (added on Apply; the tabs are then saved & closed):';
+    label.textContent = topic.decision === 'todo'
+      ? 'To-dos (added on Apply; the tabs are then saved & closed):'
+      : 'To-dos for single tabs (added on Apply):';
     box.appendChild(label);
     todos.forEach(td => box.appendChild(makeTodoEditor(topic, td)));
     if (topic.decision === 'todo') {
@@ -257,6 +268,7 @@ function makeTabRow(topic, tab) {
   row.className = 'tab-row';
   const own = topic.overrides[tab.id];
   if (own) row.classList.add('overridden');
+  if (tabDecision(topic, tab.id) === 'stale') row.classList.add('is-stale');
 
   const fav = makeFavicon(tab);
   if (fav) row.appendChild(fav);
@@ -282,6 +294,7 @@ function makeTabRow(topic, tab) {
   }
   row.appendChild(makeSeg(tabDecision(topic, tab.id), true, dec => {
     setTabDecision(topic, tab, dec);
+    removing = null;
     render();
   }));
   return row;
@@ -308,10 +321,12 @@ function makeTodoEditor(topic, td) {
   remove.className = 'remove-todo';
   remove.textContent = 'Remove';
   remove.addEventListener('click', () => {
-    if (td.forTab != null) {
-      setTabDecision(topic, tabMap.get(td.forTab) || { id: td.forTab, title: '' }, topic.decision);
+    if (!tabsFreedByRemoving(topic, td).length) {
+      // Every tab is still used by another to-do: nothing to ask.
+      topic.note = removeTodo(topic, td, null, tabMap);
+      removing = null;
     } else {
-      topic.todos = topic.todos.filter(x => x !== td);
+      removing = td;
     }
     render();
   });
@@ -349,6 +364,41 @@ function makeTodoEditor(topic, td) {
     controls.appendChild(m);
   }
   card.append(titleRow, nextRow, controls);
+
+  if (removing === td) {
+    const freed = tabsFreedByRemoving(topic, td);
+    const ask = document.createElement('div');
+    ask.className = 'remove-ask';
+    const q = document.createElement('span');
+    q.textContent = `Remove this to-do. What should happen to its ${plural(freed.length, 'tab')}?`;
+    ask.appendChild(q);
+    for (const choice of REMOVE_CHOICES) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `ask-btn v-${choice}`;
+      b.textContent = DECISION_LABEL[choice];
+      b.addEventListener('click', () => {
+        topic.note = removeTodo(topic, td, choice, tabMap);
+        removing = null;
+        render();
+      });
+      ask.appendChild(b);
+    }
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'ask-btn';
+    cancel.textContent = 'Cancel';
+    cancel.addEventListener('click', () => { removing = null; render(); });
+    ask.appendChild(cancel);
+    card.appendChild(ask);
+  }
+  if (!isExported(topic, td)) {
+    card.classList.add('not-exported');
+    const n = document.createElement('div');
+    n.className = 'todo-why';
+    n.textContent = 'Won’t be exported: all of its tabs are Stale.';
+    card.appendChild(n);
+  }
 
   if (td.how && (td.filter === 'Delegate' || td.filter === 'Automate')) {
     const how = document.createElement('div');
@@ -433,6 +483,8 @@ function renderPlan() {
   const s = stamp();
   p.files = p.files || { reminders: `tab-todos-${s}.json`, work: `tab-todos-work-${s}.md` };
   const closeN = p.closeIds.length;
+  const savedN = p.savedIds.length;
+  const staleN = p.staleIds.length;
   const mark = k => done[k] ? ' ✓' : '';
 
   const exportsList = [];
@@ -445,16 +497,21 @@ function renderPlan() {
     exportsList.push(`<li>${plural(p.work.length, 'Work to-do')} → Work file <code>${p.files.work}</code>${mark('work')}</li>`);
   }
   if (!exportsList.length) exportsList.push('<li>No to-dos to export.</li>');
+  if (p.emptyTodoTopics.length) {
+    exportsList.push(`<li class="warn">⚠ To-do topics with nothing to export (their tabs are still saved &amp; closed): ${p.emptyTodoTopics.map(escHtml).join(', ')}</li>`);
+  }
 
   document.getElementById('apply-plan').innerHTML = `
     <div class="plan-step"><h3>1. Exports</h3><ul>${exportsList.join('')}</ul></div>
     <div class="plan-step"><h3>2. Bookmarks</h3><ul>
-      ${closeN
-        ? `<li>${plural(closeN, 'tab')} into ${plural(p.folders.length, 'folder')} under “Tab Organizer — To-dos — &lt;date and time&gt;”${mark('bookmarks')}</li>`
-        : '<li>Nothing to bookmark.</li>'}
+      ${savedN ? `<li>${plural(savedN, 'tab')} into ${plural(p.folders.length, 'topic folder')} under “Tab Organizer — To-dos — &lt;date and time&gt;”${mark('bookmarks')}</li>` : ''}
+      ${staleN ? `<li>${plural(staleN, 'stale tab')} into one folder, “Tab Organizer — Stale — &lt;date and time&gt;”${mark('bookmarks')}</li>` : ''}
+      ${closeN ? '' : '<li>Nothing to bookmark.</li>'}
     </ul></div>
     <div class="plan-step"><h3>3. Tabs</h3><ul>
-      <li>${closeN ? `Close ${plural(closeN, 'tab')} once every bookmark is confirmed` : 'Close nothing'} · keep ${plural(p.keepCount, 'tab')} open${mark('closed')}</li>
+      ${savedN ? `<li>Close ${plural(savedN, 'saved tab')} once every bookmark is confirmed</li>` : ''}
+      ${staleN ? `<li>Close ${plural(staleN, 'stale tab')}, bookmarked to the Stale folder</li>` : ''}
+      <li>${closeN ? `${plural(closeN, 'tab')} closed in all` : 'Close nothing'} · keep ${plural(p.keepCount, 'tab')} open${mark('closed')}</li>
     </ul></div>`;
 
   const copy = document.getElementById('btn-copy');
@@ -515,19 +572,19 @@ document.getElementById('btn-apply').addEventListener('click', async () => {
   // 2. Bookmarks, each read back.
   if (p.closeIds.length && !done.bookmarks) {
     const resp = await chrome.runtime.sendMessage({
-      action: 'bookmarkTodos', folders: p.folders, replaceFolderId: bookmarkFolderId
+      action: 'bookmarkTodos', folders: p.folders, staleTabIds: p.staleIds, replaceFolderIds: bookmarkFolderIds
     }).catch(err => ({ error: err.message }));
     if (!resp || resp.error) {
       lines.push(['bad', `Bookmarking failed: ${resp?.error ?? 'extension error'}. Nothing was closed.`]);
       return finish(lines);
     }
-    bookmarkFolderId = resp.parentId;
+    bookmarkFolderIds = resp.folderIds || [];
     if (resp.failed.length || resp.confirmed.length !== p.closeIds.length) {
-      lines.push(['bad', `${plural(resp.failed.length || (p.closeIds.length - resp.confirmed.length), 'bookmark')} could not be confirmed. Nothing was closed. Retry replaces the partial folder.`]);
+      lines.push(['bad', `${plural(resp.failed.length || (p.closeIds.length - resp.confirmed.length), 'bookmark')} could not be confirmed. Nothing was closed. Retry replaces the partial folders.`]);
       return finish(lines);
     }
     done.bookmarks = true;
-    lines.push(['ok', `${resp.confirmed.length} of ${plural(p.closeIds.length, 'bookmark')} confirmed in ${plural(p.folders.length, 'folder')}.`]);
+    lines.push(['ok', `${resp.confirmed.length} of ${plural(p.closeIds.length, 'bookmark')} confirmed (${plural(p.folders.length, 'topic folder')}${staleSuffix(p)}).`]);
   }
 
   // 3. Close only now.
@@ -546,6 +603,10 @@ document.getElementById('btn-apply').addEventListener('click', async () => {
   }
   finish(lines);
 });
+
+function staleSuffix(p) {
+  return p.staleIds.length ? ` + the Stale folder with ${plural(p.staleIds.length, 'tab')}` : '';
+}
 
 function finish(lines) {
   report(lines, false);

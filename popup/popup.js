@@ -61,7 +61,11 @@ document.getElementById('todos-btn').addEventListener('click', async () => {
   document.getElementById('loading-text').textContent =
     'Finding to-dos in your tabs... this can take a minute or two for a few hundred tabs.';
 
-  const response = await chrome.runtime.sendMessage({ action: 'extractTodos', currentList, priorities });
+  // Not remembered between runs, so a full run is never limited by accident.
+  const windowId = document.getElementById('this-window').checked
+    ? (await chrome.windows.getCurrent()).id : undefined;
+
+  const response = await chrome.runtime.sendMessage({ action: 'extractTodos', currentList, priorities, windowId });
 
   if (!response || response.error) {
     document.getElementById('error-text').textContent =

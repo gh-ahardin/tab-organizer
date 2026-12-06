@@ -16,7 +16,9 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 ## Features (Tabs → To-dos)
 
 - **Topics first**: tabs are grouped by what they're about (a trip, a purchase, a project, a research thread, a reading pile), not by type of page; each topic shows its tab count, how old its tabs are, its Core 4 area, and whether it's active, upcoming, past or done
-- **One decision per topic**: To-do, Save & close, or Keep open, with Claude's suggestion and reason; any tab can override its topic's decision
+- **One decision per topic**: To-do, Save & close, Keep open, or Stale, with Claude's suggestion and reason; any tab can override its topic's decision
+- **Stale** means "I don't need this anymore": idle browsing, searches, shopping and articles untouched for 60+ days. Stale tabs get no to-do and are closed, but still bookmarked, all into one separate "Tab Organizer — Stale — <timestamp>" folder
+- **Removing a to-do asks what happens to its tabs** (Save & close, Stale or Keep open); removing a topic's last to-do moves the whole topic to that choice
 - **Past and finished topics** (a trip that's over, a purchase that's ordered) default to Save & close, never To-do
 - **Chunk It Down to-dos** inside each To-do topic, editable: title, next physical action, time (Critical / Important / Later), filter (Do it myself / Delegate / Automate / Eliminate / Defer), Core 4 area (Body / Being / Balance / Business, plus Work kept on its own), estimate, due date when the tab makes one clear
 - **Priority-aware**: list your priorities in the popup (remembered between runs); topics that serve them become to-dos
@@ -42,10 +44,10 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 ### Tabs → To-dos
 
 1. Click the toolbar icon and pick **Tabs → To-dos**
-2. Optionally fill in **My priorities** (kept for next time) and paste your current to-do list into **Anything I already have on my list?**
+2. Optionally fill in **My priorities** (kept for next time) and paste your current to-do list into **Anything I already have on my list?** Tick **This window only** to try it on the current window's tabs (otherwise it reads every window)
 3. Click **Find to-dos in my tabs** (a few hundred tabs take a minute or two) — a review tab opens with one card per topic
-4. For each topic, check or change the decision: **To-do**, **Save & close** or **Keep open**. Edit the to-dos in To-do topics. Click **Show N tabs** to give single tabs their own decision
-5. Click **Review & apply**, check the summary, and click **Apply**. It copies the Sheet rows to the clipboard, saves the Reminders and Work files to Downloads, bookmarks every tab it will close into "Tab Organizer — To-dos — <timestamp>" (one subfolder per topic; one-tab topics go into Other), and then closes those tabs
+4. For each topic, check or change the decision: **To-do**, **Save & close**, **Keep open** or **Stale**. Edit the to-dos in To-do topics. Click **Show N tabs** to give single tabs their own decision
+5. Click **Review & apply**, check the summary, and click **Apply**. It copies the Sheet rows to the clipboard, saves the Reminders and Work files to Downloads, bookmarks every tab it will close into "Tab Organizer — To-dos — <timestamp>" (one subfolder per topic; one-tab topics go into Other), and (Stale tabs go into a separate "Tab Organizer — Stale — <timestamp>" folder), and then closes those tabs
 
 **Google Sheet columns** (pasted without a header, in this order): Item, Area, Core 4, Source, Source date, Suggested time, Suggested filter, How to delegate / automate, Next physical action, Due / target, Est. min, Status, Your time, Your filter, Notes. Source is `Chrome tab`, Source date is today, Status is `Open`, Your time and Your filter are left empty, and Notes holds the tab URLs.
 
@@ -75,6 +77,10 @@ A Chrome extension that uses Claude AI to tame tab sprawl. It has two modes:
 The extension's service worker collects your open tabs (titles + URLs), sends them to the Claude API (`claude-sonnet-5-5`) with your stated goal, and receives structured JSON (via a tool call) describing the groups, the top 10, and a summary.
 
 In Tabs → To-dos mode it also sends, for each tab, how many days ago it was last opened, its tab group name, and whether it is pinned. Tabs are grouped into topics in batches of about 100, in parallel; a batch that fails is split and retried, and tabs that still can't be sorted go into an "Unsorted" topic that stays open. A final call combines topics about the same subject across batches, removes duplicate to-dos, and drops to-dos already on your pasted list. Every result is validated: unknown tab IDs are dropped, field values are checked, and every tab ends up in exactly one topic. Your API key is stored locally via `chrome.storage.local` and is sent only to `api.anthropic.com` — never to any other service.
+
+## Tests
+
+`node --test` runs the offline tests for Tabs → To-dos mode (`tests/todos-mode.test.mjs`). They replace the Claude API and the Chrome APIs with fakes, so nothing is sent anywhere and no tabs or bookmarks are touched. The requirements for the mode are in `docs/todos-mode-spec.md`.
 
 ## Permissions
 

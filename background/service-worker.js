@@ -18,14 +18,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'extractTodos') {
-    handleExtractTodos(message.currentList, message.priorities).then(sendResponse).catch(err => {
+    handleExtractTodos(message.currentList, message.priorities, message.windowId).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
   }
 
   if (message.action === 'bookmarkTodos') {
-    handleBookmarkTodos(message.folders, message.replaceFolderId).then(sendResponse).catch(err => {
+    handleBookmarkTodos(message.folders, message.staleTabIds, message.replaceFolderIds).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
@@ -147,13 +147,14 @@ async function createBookmarkTree(prefix, folders) {
 
 // ── Tabs → To-dos mode ─────────────────────────────────────────────
 
-async function handleExtractTodos(currentList, priorities) {
+// `windowId` limits the run to one window ("This window only" in the popup).
+async function handleExtractTodos(currentList, priorities, windowId) {
   const { anthropicApiKey } = await chrome.storage.local.get('anthropicApiKey');
   if (!anthropicApiKey) {
     return { error: 'No API key set. Please open Settings and enter your Anthropic API key.' };
   }
 
-  const allTabs = await chrome.tabs.query({});
+  const allTabs = await chrome.tabs.query(Number.isInteger(windowId) ? { windowId } : {});
   const kept = allTabs.filter(t => !isSkippable(t));
   if (kept.length === 0) {
     return { error: 'No organizable tabs found. Open some tabs first!' };
@@ -200,28 +201,35 @@ async function getGroupNames(tabs) {
 }
 
 // Apply step 2 of the To-dos review: bookmark the tabs the page is about to
-// close, one subfolder per topic ({ title, tabIds }), then read every
-// bookmark back to confirm it exists. Tab data comes from session storage, so
-// the page can only bookmark tabs from this run. `replaceFolderId` (a retry)
-// removes the earlier, partial folder first so nothing is duplicated.
-async function handleBookmarkTodos(folders, replaceFolderId) {
+// close: one subfolder per topic ({ title, tabIds }) under "Tab Organizer —
+// To-dos — <time>", and Stale tabs flat in a separate "Tab Organizer — Stale —
+// <time>" folder. Every bookmark is read back to confirm it exists. Tab data
+// comes from session storage, so the page can only bookmark tabs from this
+// run. `replaceFolderIds` (a retry) removes the earlier, partial folders first
+// so nothing is duplicated.
+async function handleBookmarkTodos(folders, staleTabIds, replaceFolderIds) {
   const { todoTabData } = await chrome.storage.session.get('todoTabData');
   if (!todoTabData) {
     return { error: 'Session data expired. Please re-run Find to-dos from the toolbar.' };
   }
-  if (replaceFolderId) {
-    await chrome.bookmarks.removeTree(String(replaceFolderId)).catch(() => {});
+  for (const id of Array.isArray(replaceFolderIds) ? replaceFolderIds : []) {
+    if (id) await chrome.bookmarks.removeTree(String(id)).catch(() => {});
   }
   const tabMap = new Map(todoTabData.map(t => [t.id, t]));
 
   const stamp = new Date().toLocaleString('en-US', {
     year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
   });
-  const parent = await chrome.bookmarks.create({ title: `Tab Organizer — To-dos — ${stamp}` });
-
   const made = [];   // { tabId, bookmarkId }
   const failed = []; // tab IDs
-  for (const f of Array.isArray(folders) ? folders : []) {
+  const list = Array.isArray(folders) ? folders.filter(f => Array.isArray(f?.tabIds) && f.tabIds.length) : [];
+  const stale = (Array.isArray(staleTabIds) ? staleTabIds : []).map(id => tabMap.get(id)).filter(Boolean);
+
+  let parent = null;
+  if (list.length) {
+    parent = await chrome.bookmarks.create({ title: `Tab Organizer — To-dos — ${stamp}` });
+  }
+  for (const f of list) {
     const tabs = (Array.isArray(f?.tabIds) ? f.tabIds : []).map(id => tabMap.get(id)).filter(Boolean);
     if (!tabs.length) continue;
     let folderId;
@@ -238,6 +246,17 @@ async function handleBookmarkTodos(folders, replaceFolderId) {
     results.forEach((r, i) => {
       if (r.status === 'fulfilled') made.push({ tabId: tabs[i].id, bookmarkId: r.value.id });
       else failed.push(tabs[i].id);
+    });
+  }
+
+  let staleParent = null;
+  if (stale.length) {
+    staleParent = await chrome.bookmarks.create({ title: `Tab Organizer — Stale — ${stamp}` });
+    const results = await Promise.allSettled(stale.map(tab =>
+      chrome.bookmarks.create({ parentId: staleParent.id, title: tab.title, url: tab.url })));
+    results.forEach((r, i) => {
+      if (r.status === 'fulfilled') made.push({ tabId: stale[i].id, bookmarkId: r.value.id });
+      else failed.push(stale[i].id);
     });
   }
 
@@ -260,5 +279,9 @@ async function handleBookmarkTodos(folders, replaceFolderId) {
     });
   }
 
-  return { success: true, parentId: parent.id, confirmed, failed };
+  return {
+    success: true,
+    folderIds: [parent?.id, staleParent?.id].filter(Boolean),
+    confirmed, failed
+  };
 }
