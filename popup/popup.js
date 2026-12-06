@@ -45,19 +45,23 @@ document.querySelectorAll('.mode-btn').forEach(btn => {
   btn.addEventListener('click', () => setMode(btn.dataset.mode));
 });
 
-chrome.storage.local.get('popupMode').then(({ popupMode }) => {
+chrome.storage.local.get(['popupMode', 'todoPriorities']).then(({ popupMode, todoPriorities }) => {
   if (popupMode === 'todos') setMode('todos');
+  if (todoPriorities) document.getElementById('priorities').value = todoPriorities;
 });
 
 document.getElementById('todos-btn').addEventListener('click', async () => {
   const currentList = document.getElementById('current-list').value.trim();
+  const priorities = document.getElementById('priorities').value.trim();
+  // Priorities change rarely, so they're remembered for the next run.
+  await chrome.storage.local.set({ todoPriorities: priorities });
   reviewPage = 'review/todos.html';
 
   showView('loading');
   document.getElementById('loading-text').textContent =
     'Finding to-dos in your tabs... this can take a minute or two for a few hundred tabs.';
 
-  const response = await chrome.runtime.sendMessage({ action: 'extractTodos', currentList });
+  const response = await chrome.runtime.sendMessage({ action: 'extractTodos', currentList, priorities });
 
   if (!response || response.error) {
     document.getElementById('error-text').textContent =

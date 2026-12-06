@@ -18,7 +18,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'extractTodos') {
-    handleExtractTodos(message.currentList).then(sendResponse).catch(err => {
+    handleExtractTodos(message.currentList, message.priorities).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
@@ -147,7 +147,7 @@ async function createBookmarkTree(prefix, folders) {
 
 // ── Tabs → To-dos mode ─────────────────────────────────────────────
 
-async function handleExtractTodos(currentList) {
+async function handleExtractTodos(currentList, priorities) {
   const { anthropicApiKey } = await chrome.storage.local.get('anthropicApiKey');
   if (!anthropicApiKey) {
     return { error: 'No API key set. Please open Settings and enter your Anthropic API key.' };
@@ -172,7 +172,8 @@ async function handleExtractTodos(currentList) {
   }));
 
   const list = typeof currentList === 'string' ? currentList : '';
-  const result = await extractTodos(anthropicApiKey, tabs, list);
+  const prio = typeof priorities === 'string' ? priorities : '';
+  const result = await extractTodos(anthropicApiKey, tabs, list, prio);
 
   await chrome.storage.session.set({
     todoResult: result,

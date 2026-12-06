@@ -33,11 +33,17 @@
     </div>
 
     <div id="mode-todos" class="hidden">
+      <label for="priorities">My priorities <span class="optional">(optional, remembered)</span></label>
+      <textarea
+        id="priorities"
+        placeholder="e.g. Work: assess multimodal oncology AI models for our clinic by Q1&#10;Personal: get the house ready to sell"
+        rows="4"
+      ></textarea>
       <label for="current-list">Anything I already have on my list? <span class="optional">(optional)</span></label>
       <textarea
         id="current-list"
         placeholder="Paste your current to-do list so it doesn't suggest duplicates"
-        rows="5"
+        rows="4"
       ></textarea>
       <button id="todos-btn">Find to-dos in my tabs</button>
     </div>
