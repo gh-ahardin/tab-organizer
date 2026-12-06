@@ -17,13 +17,30 @@
   </div>
 
   <div id="main-view">
-    <label for="goal-input">What's your goal today?</label>
-    <textarea
-      id="goal-input"
-      placeholder="e.g. finish the RNA-seq analysis pipeline"
-      rows="3"
-    ></textarea>
-    <button id="analyze-btn">Analyze Tabs</button>
+    <div class="mode-switch" role="tablist">
+      <button type="button" class="mode-btn active" data-mode="eod" role="tab" aria-selected="true">End of day</button>
+      <button type="button" class="mode-btn" data-mode="todos" role="tab" aria-selected="false">Tabs &rarr; To-dos</button>
+    </div>
+
+    <div id="mode-eod">
+      <label for="goal-input">What's your goal today?</label>
+      <textarea
+        id="goal-input"
+        placeholder="e.g. finish the RNA-seq analysis pipeline"
+        rows="3"
+      ></textarea>
+      <button id="analyze-btn">Analyze Tabs</button>
+    </div>
+
+    <div id="mode-todos" class="hidden">
+      <label for="current-list">Anything I already have on my list? <span class="optional">(optional)</span></label>
+      <textarea
+        id="current-list"
+        placeholder="Paste your current to-do list so it doesn't suggest duplicates"
+        rows="5"
+      ></textarea>
+      <button id="todos-btn">Find to-dos in my tabs</button>
+    </div>
   </div>
 
   <div id="loading-view" class="hidden">

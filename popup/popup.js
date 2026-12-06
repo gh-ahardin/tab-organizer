@@ -26,6 +26,48 @@ document.getElementById('settings-link').addEventListener('click', (e) => {
   chrome.runtime.openOptionsPage();
 });
 
+// ── Mode switch ────────────────────────────────────────────────────
+
+let reviewPage = 'review/review.html';
+
+function setMode(mode) {
+  document.querySelectorAll('.mode-btn').forEach(btn => {
+    const on = btn.dataset.mode === mode;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-selected', String(on));
+  });
+  document.getElementById('mode-eod').classList.toggle('hidden', mode !== 'eod');
+  document.getElementById('mode-todos').classList.toggle('hidden', mode !== 'todos');
+  chrome.storage.local.set({ popupMode: mode });
+}
+
+document.querySelectorAll('.mode-btn').forEach(btn => {
+  btn.addEventListener('click', () => setMode(btn.dataset.mode));
+});
+
+chrome.storage.local.get('popupMode').then(({ popupMode }) => {
+  if (popupMode === 'todos') setMode('todos');
+});
+
+document.getElementById('todos-btn').addEventListener('click', async () => {
+  const currentList = document.getElementById('current-list').value.trim();
+  reviewPage = 'review/todos.html';
+
+  showView('loading');
+  document.getElementById('loading-text').textContent =
+    'Finding to-dos in your tabs... this can take a minute or two for a few hundred tabs.';
+
+  const response = await chrome.runtime.sendMessage({ action: 'extractTodos', currentList });
+
+  if (!response || response.error) {
+    document.getElementById('error-text').textContent =
+      response?.error ?? 'Extension error — try reloading the extension and retrying.';
+    showView('error');
+  } else {
+    showView('done');
+  }
+});
+
 document.getElementById('analyze-btn').addEventListener('click', async () => {
   const goal = document.getElementById('goal-input').value.trim();
   if (!goal) {
@@ -33,6 +75,7 @@ document.getElementById('analyze-btn').addEventListener('click', async () => {
     return;
   }
 
+  reviewPage = 'review/review.html';
   showView('loading');
   document.getElementById('loading-text').textContent = 'Gathering tabs...';
 
@@ -52,11 +95,12 @@ document.getElementById('retry-btn').addEventListener('click', () => {
 });
 
 document.getElementById('reopen-btn').addEventListener('click', async () => {
-  const tabs = await chrome.tabs.query({ url: chrome.runtime.getURL('review/review.html') });
+  const url = chrome.runtime.getURL(reviewPage);
+  const tabs = await chrome.tabs.query({ url });
   if (tabs.length > 0) {
     chrome.tabs.update(tabs[0].id, { active: true });
   } else {
-    await chrome.tabs.create({ url: chrome.runtime.getURL('review/review.html') });
+    await chrome.tabs.create({ url });
   }
 });
 

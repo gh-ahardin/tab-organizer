@@ -1,0 +1,294 @@
+/* Extra styles for the Tabs → To-dos review page. Builds on review.css. */
+
+.panel-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #9ca3af;
+  margin-top: 2px;
+}
+
+.hint {
+  font-size: 11px;
+  color: #9ca3af;
+  line-height: 1.4;
+}
+
+.section-note {
+  font-size: 12px;
+  color: #6b7280;
+  margin: -8px 0 12px;
+}
+
+.warnings {
+  background: #fffbeb;
+  border: 1px solid #fcd34d;
+  color: #92400e;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  margin-bottom: 20px;
+}
+
+/* In-page close confirmation */
+.close-confirm {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 7px;
+  padding: 10px;
+  font-size: 12px;
+  color: #991b1b;
+  line-height: 1.4;
+}
+
+.confirm-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.confirm-row button {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.confirm-yes { background: #ef4444; color: #fff; border: none; }
+.confirm-yes:hover { filter: brightness(0.92); }
+.confirm-no { background: #fff; color: #374151; border: 1px solid #d0d5dd; }
+.confirm-no:hover { background: #f3f4f6; }
+
+/* To-do cards */
+.todo-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #fff;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+}
+
+.todo-card:hover {
+  border-color: #c7d2fe;
+  box-shadow: 0 1px 4px rgba(99,102,241,0.08);
+}
+
+.todo-card.excluded { opacity: 0.45; }
+
+.todo-card > input[type="checkbox"] {
+  margin-top: 6px;
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  accent-color: #6366f1;
+  cursor: pointer;
+}
+
+.todo-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.todo-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.todo-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: #111827;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  font-family: inherit;
+  background: transparent;
+}
+
+.todo-next {
+  font-size: 12px;
+  color: #374151;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  padding: 2px 6px;
+  margin-left: -6px;
+  font-family: inherit;
+  background: transparent;
+  width: 100%;
+}
+
+.todo-title:hover, .todo-next:hover { border-color: #e5e7eb; }
+.todo-title:focus, .todo-next:focus {
+  outline: none;
+  border-color: #6366f1;
+  box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+  background: #fff;
+}
+
+.next-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #6366f1;
+  margin-right: 2px;
+}
+
+.next-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.todo-controls select {
+  font-size: 12px;
+  font-family: inherit;
+  border: 1px solid #d0d5dd;
+  border-radius: 5px;
+  padding: 2px 4px;
+  background: #fff;
+  color: #374151;
+  cursor: pointer;
+}
+
+.todo-controls select.time-Critical { border-color: #fca5a5; background: #fef2f2; color: #991b1b; }
+.todo-controls select.time-Important { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
+.todo-controls select.time-Later { border-color: #e5e7eb; background: #f9fafb; color: #6b7280; }
+
+.meta {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.conf-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.conf-high   { background: #d1fae5; color: #065f46; }
+.conf-medium { background: #fef3c7; color: #92400e; }
+.conf-low    { background: #f3f4f6; color: #6b7280; }
+
+.exported-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: #eef2ff;
+  color: #4338ca;
+  flex-shrink: 0;
+}
+
+.todo-why, .todo-how {
+  font-size: 11px;
+  color: #6b7280;
+  line-height: 1.4;
+}
+
+.todo-how strong { color: #374151; font-weight: 600; }
+
+.tab-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.tab-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  font-size: 11px;
+  color: #4b5563;
+  background: #f3f4f6;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  padding: 2px 8px 2px 5px;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-chip:hover { background: #e0e7ff; border-color: #c7d2fe; }
+
+.tab-chip img {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.tab-chip .chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Area sections reuse .group-section / .group-header from review.css */
+.area-tabs { padding: 10px 12px; }
+.area-tabs .todo-card { margin-bottom: 6px; }
+
+/* Simple tab rows (reference / read later / done) */
+.tab-card a.tab-link {
+  color: inherit;
+  text-decoration: none;
+}
+.tab-card a.tab-link:hover .tab-title { color: #4f46e5; text-decoration: underline; }
+
+.tab-card .tab-fav {
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  flex-shrink: 0;
+}
+
+.tab-note {
+  font-size: 11px;
+  color: #6b7280;
+  margin-top: 2px;
+}
+
+.pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background: #f3f4f6;
+  color: #6b7280;
+  flex-shrink: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.pill-old { background: #fee2e2; color: #991b1b; }
+
+.empty-note {
+  font-size: 12px;
+  color: #9ca3af;
+  font-style: italic;
+  padding: 4px 0;
+}

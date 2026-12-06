@@ -1,4 +1,5 @@
 import { analyzeTabs } from '../lib/claude-client.js';
+import { extractTodos } from '../lib/todo-client.js';
 
 const SKIPPED_SCHEMES = ['chrome://', 'chrome-extension://', 'about:', 'edge://', 'data:'];
 
@@ -14,6 +15,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       sendResponse({ error: err.message });
     });
     return true; // keep channel open for async response
+  }
+
+  if (message.action === 'extractTodos') {
+    handleExtractTodos(message.currentList).then(sendResponse).catch(err => {
+      sendResponse({ error: err.message });
+    });
+    return true;
+  }
+
+  if (message.action === 'bookmarkTodoRefs') {
+    handleBookmarkTodoRefs(message.tabIds).then(sendResponse).catch(err => {
+      sendResponse({ error: err.message });
+    });
+    return true;
   }
 
   if (message.action === 'bookmarkTabs') {
@@ -73,6 +88,31 @@ async function handleBookmarkTabs(excludedIds) {
   const excluded = new Set(Array.isArray(excludedIds) ? excludedIds : []);
   const groups = Array.isArray(analysisResult.groups) ? analysisResult.groups : [];
   const tabMap = new Map(tabData.map(t => [t.id, t]));
+  const folders = groups.map(group => ({
+    title: `${group.name} (${group.relevance})`,
+    tabs: group.tabs.map(id => tabMap.get(id)).filter(tab => tab && !excluded.has(tab.id))
+  }));
+  const count = await createBookmarkTree('Tab Organizer', folders);
+
+  return { success: true, count };
+}
+
+async function handleCloseTabs(idsToClose) {
+  // Skip tabs the user already closed by hand: one stale ID would otherwise
+  // make chrome.tabs.remove reject the whole call.
+  const open = new Set((await chrome.tabs.query({})).map(t => t.id));
+  const validIds = (Array.isArray(idsToClose) ? idsToClose : [])
+    .filter(id => typeof id === 'number' && open.has(id));
+  if (validIds.length > 0) {
+    await chrome.tabs.remove(validIds);
+  }
+  return { success: true, closed: validIds.length };
+}
+
+// Creates "<prefix> — <timestamp>" with one subfolder per entry in `folders`
+// ({ title, tabs }); an entry with a null title puts its bookmarks directly in
+// the parent. Returns how many bookmarks were made.
+async function createBookmarkTree(prefix, folders) {
   // Include the time so re-running on the same day (e.g. tabs from another
   // machine) creates a distinct, clearly-labeled folder instead of a second
   // folder with an identical name.
@@ -80,42 +120,96 @@ async function handleBookmarkTabs(excludedIds) {
     year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
   });
 
-  const parentFolder = await chrome.bookmarks.create({ title: `Tab Organizer — ${stamp}` });
+  const parentFolder = await chrome.bookmarks.create({ title: `${prefix} — ${stamp}` });
 
   // Folders are created sequentially (there are only a handful), but each
   // folder's bookmarks are created in parallel — this collapses the wall-clock
   // time from O(total tabs) sequential round-trips to O(number of groups).
   // Order within a folder is not guaranteed, which is fine for topic groups.
   let count = 0;
-  for (const group of groups) {
-    const validTabs = group.tabs
-      .map(id => tabMap.get(id))
-      .filter(tab => tab && !excluded.has(tab.id));
-    if (validTabs.length === 0) continue;
-
-    const folder = await chrome.bookmarks.create({
-      parentId: parentFolder.id,
-      title: `${group.name} (${group.relevance})`
-    });
-
-    await Promise.all(validTabs.map(tab =>
-      chrome.bookmarks.create({ parentId: folder.id, title: tab.title, url: tab.url })
+  for (const f of folders) {
+    if (!f.tabs.length) continue;
+    const parentId = f.title == null
+      ? parentFolder.id
+      : (await chrome.bookmarks.create({ parentId: parentFolder.id, title: f.title })).id;
+    await Promise.all(f.tabs.map(tab =>
+      chrome.bookmarks.create({ parentId, title: tab.title, url: tab.url })
     ));
-    count += validTabs.length;
+    count += f.tabs.length;
   }
 
   // If every tab was excluded, don't leave an empty parent folder behind.
   if (count === 0) {
     await chrome.bookmarks.remove(parentFolder.id).catch(() => {});
   }
-
-  return { success: true, count };
+  return count;
 }
 
-async function handleCloseTabs(idsToClose) {
-  const validIds = idsToClose.filter(id => typeof id === 'number');
-  if (validIds.length > 0) {
-    await chrome.tabs.remove(validIds);
+// ── Tabs → To-dos mode ─────────────────────────────────────────────
+
+async function handleExtractTodos(currentList) {
+  const { anthropicApiKey } = await chrome.storage.local.get('anthropicApiKey');
+  if (!anthropicApiKey) {
+    return { error: 'No API key set. Please open Settings and enter your Anthropic API key.' };
   }
-  return { success: true, closed: validIds.length };
+
+  const allTabs = await chrome.tabs.query({});
+  const kept = allTabs.filter(t => !isSkippable(t));
+  if (kept.length === 0) {
+    return { error: 'No organizable tabs found. Open some tabs first!' };
+  }
+
+  const groupNames = await getGroupNames(kept);
+  const tabs = kept.map(t => ({
+    id: t.id,
+    title: t.title,
+    url: t.url,
+    windowId: t.windowId,
+    lastAccessed: typeof t.lastAccessed === 'number' ? t.lastAccessed : null,
+    groupName: groupNames.get(t.groupId) || '',
+    pinned: !!t.pinned,
+    favIconUrl: t.favIconUrl || '' // shown on the review page only, never sent to Claude
+  }));
+
+  const list = typeof currentList === 'string' ? currentList : '';
+  const result = await extractTodos(anthropicApiKey, tabs, list);
+
+  await chrome.storage.session.set({
+    todoResult: result,
+    todoTabData: tabs,
+    todoGeneratedAt: Date.now()
+  });
+
+  await chrome.tabs.create({ url: chrome.runtime.getURL('review/todos.html') });
+  return { success: true, tabCount: tabs.length };
+}
+
+// Map of groupId -> group title for every tab group the tabs belong to.
+async function getGroupNames(tabs) {
+  const names = new Map();
+  const none = chrome.tabGroups?.TAB_GROUP_ID_NONE ?? -1;
+  const ids = [...new Set(tabs.map(t => t.groupId).filter(id => typeof id === 'number' && id !== none))];
+  await Promise.all(ids.map(async id => {
+    try {
+      const g = await chrome.tabGroups.get(id);
+      if (g?.title) names.set(id, g.title);
+    } catch { /* group closed meanwhile: no name */ }
+  }));
+  return names;
+}
+
+async function handleBookmarkTodoRefs(tabIds) {
+  const { todoResult, todoTabData } = await chrome.storage.session.get(['todoResult', 'todoTabData']);
+  if (!todoResult || !todoTabData) {
+    return { error: 'Session data expired. Please re-run Find to-dos from the toolbar.' };
+  }
+  // Only tabs the analysis put under Reference can be bookmarked here.
+  const allowed = new Set((todoResult.reference || []).map(r => r.tab_id));
+  const tabMap = new Map(todoTabData.map(t => [t.id, t]));
+  const tabs = (Array.isArray(tabIds) ? tabIds : [])
+    .filter(id => allowed.has(id))
+    .map(id => tabMap.get(id))
+    .filter(Boolean);
+  const count = await createBookmarkTree('Tab Organizer — To-dos', [{ title: null, tabs }]);
+  return { success: true, count };
 }

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tab Organizer — To-dos</title>
+  <link rel="stylesheet" href="review.css">
+  <link rel="stylesheet" href="todos.css">
+</head>
+<body>
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <span class="logo">&#128193;</span>
+      <h1>Tabs &rarr; To-dos</h1>
+    </div>
+
+    <div class="stats-row hidden" id="stats-row">
+      <div class="stat"><span id="stat-tabs">—</span><small>tabs</small></div>
+      <div class="stat"><span id="stat-todos">—</span><small>to-dos</small></div>
+      <div class="stat"><span id="stat-close">—</span><small>to close</small></div>
+    </div>
+
+    <div class="action-panel">
+      <div class="panel-label">Export (personal items)</div>
+      <button id="btn-sheet" class="action-btn btn-green" disabled>&#128203; Copy for Google Sheet</button>
+      <button id="btn-reminders" class="action-btn btn-green" disabled>&#8659; Download for Reminders</button>
+      <div class="panel-label">Export (Work items)</div>
+      <button id="btn-work" class="action-btn btn-indigo" disabled>&#8659; Download Work items (.md)</button>
+    </div>
+
+    <div class="action-panel">
+      <div class="panel-label">Tabs</div>
+      <button id="btn-bookmark" class="action-btn btn-indigo" disabled>&#128278; Bookmark reference tabs</button>
+      <button id="btn-close" class="action-btn btn-red" disabled>&#10005; Close captured tabs</button>
+      <div id="close-confirm" class="close-confirm hidden">
+        <p id="close-confirm-text"></p>
+        <div class="confirm-row">
+          <button id="btn-close-yes" class="confirm-yes">Yes, close them</button>
+          <button id="btn-close-no" class="confirm-no">Cancel</button>
+        </div>
+      </div>
+      <p class="hint" id="close-hint">Export your included to-dos first: only tabs whose to-do was exported, plus the done / stale tabs you leave selected, get closed.</p>
+    </div>
+
+    <div id="action-status" class="action-status hidden"></div>
+  </div>
+
+  <div class="main">
+    <div id="loading-state" class="center-msg">
+      <div class="spinner"></div>
+      <p>Loading to-dos...</p>
+    </div>
+
+    <div id="error-state" class="center-msg hidden">
+      <p class="error-text" id="error-msg">Something went wrong.</p>
+    </div>
+
+    <div id="content" class="hidden">
+      <div id="warnings" class="warnings hidden"></div>
+
+      <section id="todos-section">
+        <h2>To-dos <small id="todos-hint"></small></h2>
+        <div id="personal-list"></div>
+      </section>
+
+      <section id="work-section">
+        <h2>Work <small id="work-hint"></small></h2>
+        <p class="section-note">Kept apart from your personal list. Exported only by &ldquo;Download Work items&rdquo;.</p>
+        <div id="work-list"></div>
+      </section>
+
+      <section id="listed-section" class="hidden">
+        <h2>Already on your list <small id="listed-hint"></small></h2>
+        <p class="section-note">Matched your pasted list, so no new to-do. Selected tabs are closed with the captured tabs.</p>
+        <div id="listed-list"></div>
+      </section>
+
+      <section id="reference-section">
+        <h2>Reference <small id="reference-hint"></small></h2>
+        <p class="section-note">Worth keeping, not a task. Selected tabs are bookmarked; these are never closed from here.</p>
+        <div id="reference-list"></div>
+      </section>
+
+      <section id="readlater-section">
+        <h2>Read later <small id="readlater-hint"></small></h2>
+        <p class="section-note">Kept articles are bundled into one &ldquo;Read&rdquo; to-do above. Ones Claude suggests dropping are selected for closing.</p>
+        <div id="readlater-list"></div>
+      </section>
+
+      <section id="done-section">
+        <h2>Done or stale <small id="done-hint"></small></h2>
+        <p class="section-note">Looks finished or abandoned. Selected tabs are closed with the captured tabs.</p>
+        <div id="done-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <script type="module" src="todos.js"></script>
+</body>
+</html>
