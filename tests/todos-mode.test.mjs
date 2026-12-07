@@ -49,15 +49,15 @@ function installFakeApi() {
     const q = Math.floor(ids.length / 5);
     const desk = ids.slice(q, 2 * q);
     const extra = t => ({ relevance: 'medium', relevance_reason: 'r', ideas: [], ...t });
-    const onc = ids.slice(4 * q, ids.length - 2);
-    return ok({ focus_tab_ids: [onc[0], onc[1], 31337], topics: [
+    const ven = ids.slice(4 * q, ids.length - 2);
+    return ok({ focus_tab_ids: [ven[0], ven[1], 31337], topics: [
       // The model wrongly says To-do for a past trip; code must make it Save & close.
       { name: 'Hawaii', summary: 'trip', kind: 'trip', state: 'past', core4: 'Balance', suggested_decision: 'todo', reason: 'x', tab_ids: ids.slice(0, q), stale_tab_ids: [], todos: [T('Write trip review')] },
       // An unknown ID and one already claimed: both dropped. One stale tab inside.
       { name: 'Desk', summary: 'desks', kind: 'purchase', state: 'active', core4: 'Balance', suggested_decision: 'todo', reason: 'deciding', tab_ids: [...desk, 424242, ids[0]], stale_tab_ids: [desk[0], 777777], todos: [T('Choose a standing desk', desk.slice(1, 4)), T('Buy a chair mat', desk.slice(4, 6))] },
       { name: 'Reading', summary: 'articles', kind: 'reading', state: 'active', core4: 'Being', suggested_decision: 'todo', reason: '', tab_ids: ids.slice(2 * q, 3 * q), stale_tab_ids: [], todos: [T('Read: 7 saved articles')] },
       { name: 'Old shopping', summary: 'carts', kind: 'purchase', state: 'active', core4: 'Business', suggested_decision: 'stale', reason: 'untouched for months', tab_ids: ids.slice(3 * q, 4 * q), stale_tab_ids: [], todos: [] },
-      { name: 'Oncology', summary: 'models', kind: 'research', state: 'active', core4: 'Work', suggested_decision: 'todo', reason: '', tab_ids: ids.slice(4 * q, ids.length - 2), stale_tab_ids: [], todos: [{ ...T('Plan an assessment'), core4: 'Work' }], relevance: 'high', relevance_reason: 'matches work', ideas: [{ title: 'Judge models on decisions', note: 'AUROC is not the point.', tab_ids: [onc[0], 555555] }] }
+      { name: 'Vendors', summary: 'models', kind: 'research', state: 'active', core4: 'Work', suggested_decision: 'todo', reason: '', tab_ids: ids.slice(4 * q, ids.length - 2), stale_tab_ids: [], todos: [{ ...T('Choose a vendor'), core4: 'Work' }], relevance: 'high', relevance_reason: 'matches work', ideas: [{ title: 'Judge models on decisions', note: 'AUROC is not the point.', tab_ids: [ven[0], 555555] }] }
     ].map(extra).map(t => t.name === 'Reading'
       ? { ...t, ideas: [{ title: 'Rule of three', note: 'Say three things.', tab_ids: [] }] } : t) });
   };
@@ -68,7 +68,7 @@ async function analyze(n = 250, prep = () => {}) {
   const tabs = makeTabs(n);
   prep(tabs);
   const calls = installFakeApi();
-  const result = await extractTodos('test-key', tabs, { work: 'oncology models', focus: 'shortlist', priorities: 'house' });
+  const result = await extractTodos('test-key', tabs, { work: 'vendor review', focus: 'shortlist', priorities: 'house' });
   const tabMap = new Map(tabs.map(t => [t.id, t]));
   const topics = result.topics.map(t => P.initTopic(t, tabMap));
   const focusIds = P.applyFocus(topics, result.focus_tab_ids);
@@ -163,12 +163,12 @@ test('§8: removing one of several to-dos applies the chosen decision to its own
 
 test('§8: removing the last to-do moves the topic to the chosen decision, with a note', async () => {
   const { topics, tabMap } = await analyze();
-  const onc = find(topics, 'Oncology');
-  assert.equal(onc.todos.length, 1);
-  const note = P.removeTodo(onc, onc.todos[0], 'save_close', tabMap);
+  const ven = find(topics, 'Vendors');
+  assert.equal(ven.todos.length, 1);
+  const note = P.removeTodo(ven, ven.todos[0], 'save_close', tabMap);
   assert.match(note, /No to-dos left, so the topic is now Save & close/);
-  assert.equal(onc.decision, 'save_close');
-  assert.ok(onc.tab_ids.every(id => P.tabDecision(onc, id) === 'save_close'));
+  assert.equal(ven.decision, 'save_close');
+  assert.ok(ven.tab_ids.every(id => P.tabDecision(ven, id) === 'save_close'));
 });
 
 test('§8: removing a Follow up applies the chosen decision to its one tab', async () => {
@@ -196,9 +196,9 @@ test('a removed to-do whose tabs another to-do still uses needs no question', as
 
 test('a To-do topic with nothing to export is flagged for the Apply summary', async () => {
   const { topics, tabMap } = await analyze();
-  const onc = find(topics, 'Oncology');
-  onc.todos = [];
-  assert.ok(P.buildPlan(topics, tabMap).emptyTodoTopics.includes(onc.name));
+  const ven = find(topics, 'Vendors');
+  ven.todos = [];
+  assert.ok(P.buildPlan(topics, tabMap).emptyTodoTopics.includes(ven.name));
 });
 
 test('§8: the tally sums to the total with all four decisions in use', async () => {
@@ -316,7 +316,7 @@ test('9.6: Focus tabs default to Keep open, and changing one updates the tally',
 
 test('relevance is kept per topic', async () => {
   const { topics } = await analyze();
-  assert.equal(find(topics, 'Oncology').relevance, 'high');
+  assert.equal(find(topics, 'Vendors').relevance, 'high');
   assert.equal(find(topics, 'Hawaii').relevance, 'medium');
 });
 
@@ -359,7 +359,7 @@ test('9.6: the session summary counts match the tally', async () => {
   P.setTabDecision(desk, tabMap.get(desk.tab_ids[2]), 'keep_open');
   const t = P.tally(topics);
   const plan = P.buildPlan(topics, tabMap, focusIds, 'Dec 6, 2026, 2:15 PM');
-  const md = P.sessionMarkdown(plan, tabMap, { today: '2026-12-06', focus: 'shortlist', work: 'oncology', priorities: 'house' });
+  const md = P.sessionMarkdown(plan, tabMap, { today: '2026-12-06', focus: 'shortlist', work: 'vendor review', priorities: 'house' });
   assert.ok(md.includes(`- ${tabs.length} tabs in ${t.topics} topics`));
   assert.ok(md.includes(`- ${t.keep_open.tabs} kept open`));
   assert.ok(md.includes(`- ${t.todo.tabs + t.save_close.tabs} saved and closed`));
