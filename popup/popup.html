@@ -33,11 +33,23 @@
     </div>
 
     <div id="mode-todos" class="hidden">
-      <label for="priorities">My priorities <span class="optional">(optional, remembered)</span></label>
+      <label for="focus">What are you focused on today (or tomorrow)? <span class="optional">(optional)</span></label>
+      <textarea
+        id="focus"
+        placeholder="e.g. finish the oncology model shortlist"
+        rows="2"
+      ></textarea>
+      <label for="work">My work <span class="optional">(optional, remembered)</span></label>
+      <textarea
+        id="work"
+        placeholder="Your role and current work priorities, e.g. assess multimodal oncology AI models for our clinic by Q1"
+        rows="3"
+      ></textarea>
+      <label for="priorities">My priorities <span class="optional">(personal; optional, remembered)</span></label>
       <textarea
         id="priorities"
-        placeholder="e.g. Work: assess multimodal oncology AI models for our clinic by Q1&#10;Personal: get the house ready to sell"
-        rows="4"
+        placeholder="e.g. get the house ready to sell"
+        rows="3"
       ></textarea>
       <label for="current-list">Anything I already have on my list? <span class="optional">(optional)</span></label>
       <textarea
@@ -48,6 +60,12 @@
       <label class="check-row"><input type="checkbox" id="this-window"> This window only <span class="optional">(good for a test run)</span></label>
       <button id="todos-btn">Find to-dos in my tabs</button>
     </div>
+  </div>
+
+  <div id="confirm-view" class="hidden">
+    <div id="confirm-lines" class="confirm-lines"></div>
+    <button id="confirm-start">Start</button>
+    <button id="confirm-cancel" class="secondary-btn">Cancel</button>
   </div>
 
   <div id="loading-view" class="hidden">

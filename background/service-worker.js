@@ -1,5 +1,13 @@
 import { analyzeTabs } from '../lib/claude-client.js';
 import { extractTodos } from '../lib/todo-client.js';
+import {
+  contentSettings, unreadableReason, estimateRun, formatExtract, extractPageContent
+} from '../lib/page-content.js';
+
+const READ_CONCURRENCY = 8;   // loaded tabs read at once
+const WAKE_CONCURRENCY = 4;   // sleeping tabs reloaded at once
+const READ_TIMEOUT_MS = 8000;
+const WAKE_TIMEOUT_MS = 20000;
 
 const SKIPPED_SCHEMES = ['chrome://', 'chrome-extension://', 'about:', 'edge://', 'data:'];
 
@@ -18,14 +26,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'extractTodos') {
-    handleExtractTodos(message.currentList, message.priorities, message.windowId).then(sendResponse).catch(err => {
+    handleExtractTodos(message).then(sendResponse).catch(err => {
+      sendResponse({ error: err.message });
+    });
+    return true;
+  }
+
+  if (message.action === 'estimateTodos') {
+    handleEstimateTodos(message.windowId).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
   }
 
   if (message.action === 'bookmarkTodos') {
-    handleBookmarkTodos(message.folders, message.staleTabIds, message.replaceFolderIds).then(sendResponse).catch(err => {
+    handleBookmarkTodos(message.folders, message.staleTabIds, message.replaceFolderIds, message.stamp).then(sendResponse).catch(err => {
       sendResponse({ error: err.message });
     });
     return true;
@@ -147,19 +162,98 @@ async function createBookmarkTree(prefix, folders) {
 
 // ── Tabs → To-dos mode ─────────────────────────────────────────────
 
-// `windowId` limits the run to one window ("This window only" in the popup).
-async function handleExtractTodos(currentList, priorities, windowId) {
+async function loadContentSettings() {
+  const stored = await chrome.storage.local.get(['readContent', 'contentChars', 'wakeSleeping', 'skipSites']);
+  const has = await chrome.permissions.contains({ origins: ['<all_urls>'] }).catch(() => false);
+  return contentSettings(stored, has);
+}
+
+async function organizableTabs(windowId) {
+  const all = await chrome.tabs.query(Number.isInteger(windowId) ? { windowId } : {});
+  return all.filter(t => !isSkippable(t));
+}
+
+// What a run would read and roughly how much it would send, for the popup's
+// confirmation. Nothing is read or sent here.
+async function handleEstimateTodos(windowId) {
+  const cfg = await loadContentSettings();
+  const kept = await organizableTabs(windowId);
+  return { ...estimateRun(kept, cfg), enabled: cfg.enabled, wakeSleeping: cfg.wakeSleeping, chars: cfg.chars };
+}
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), ms))]);
+}
+
+async function runPool(items, limit, fn) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) await fn(items[next++]).catch(() => {});
+  }));
+}
+
+async function readOne(tab, chars) {
+  try {
+    const [res] = await withTimeout(chrome.scripting.executeScript({
+      target: { tabId: tab.id }, func: extractPageContent, args: [chars]
+    }), READ_TIMEOUT_MS);
+    const text = formatExtract(res?.result, chars);
+    if (text) tab.extract = text; else tab.readReason = 'empty';
+  } catch {
+    tab.readReason = 'error';
+  }
+}
+
+// Reloads a sleeping tab, reads it, and puts it back to sleep.
+async function wakeAndRead(tab, chars) {
+  try {
+    await chrome.tabs.reload(tab.id);
+    const start = Date.now();
+    for (;;) {
+      await new Promise(r => setTimeout(r, 500));
+      const t = await chrome.tabs.get(tab.id);
+      if (t.status === 'complete' && !t.discarded) break;
+      if (Date.now() - start > WAKE_TIMEOUT_MS) throw new Error('timeout');
+    }
+    await readOne(tab, chars);
+  } catch {
+    tab.readReason = 'error';
+  }
+  // Chrome may give a discarded tab a new ID; keep ours in step.
+  const again = await chrome.tabs.discard(tab.id).catch(() => null);
+  if (again && again.id !== tab.id) tab.id = again.id;
+}
+
+// Fills in tab.extract (page text) or tab.readReason (why there is none).
+// `raw` holds Chrome's tab objects, for the discarded flag.
+async function readPages(tabs, raw, cfg) {
+  const rawById = new Map(raw.map(t => [t.id, t]));
+  const loaded = [], sleeping = [];
+  for (const tab of tabs) {
+    const r = rawById.get(tab.id);
+    const reason = unreadableReason({ url: tab.url, discarded: !!r?.discarded }, cfg);
+    if (reason) tab.readReason = reason;
+    else if (r?.discarded) sleeping.push(tab);
+    else loaded.push(tab);
+  }
+  await runPool(loaded, READ_CONCURRENCY, tab => readOne(tab, cfg.chars));
+  await runPool(sleeping, WAKE_CONCURRENCY, tab => wakeAndRead(tab, cfg.chars));
+}
+
+// msg: { currentList, priorities, work, focus, windowId }. `windowId` limits
+// the run to one window ("This window only" in the popup).
+async function handleExtractTodos(msg) {
   const { anthropicApiKey } = await chrome.storage.local.get('anthropicApiKey');
   if (!anthropicApiKey) {
     return { error: 'No API key set. Please open Settings and enter your Anthropic API key.' };
   }
 
-  const allTabs = await chrome.tabs.query(Number.isInteger(windowId) ? { windowId } : {});
-  const kept = allTabs.filter(t => !isSkippable(t));
+  const kept = await organizableTabs(msg.windowId);
   if (kept.length === 0) {
     return { error: 'No organizable tabs found. Open some tabs first!' };
   }
 
+  // Ages are recorded here, before any sleeping tab is reloaded.
   const groupNames = await getGroupNames(kept);
   const tabs = kept.map(t => ({
     id: t.id,
@@ -172,13 +266,24 @@ async function handleExtractTodos(currentList, priorities, windowId) {
     favIconUrl: t.favIconUrl || '' // shown on the review page only, never sent to Claude
   }));
 
-  const list = typeof currentList === 'string' ? currentList : '';
-  const prio = typeof priorities === 'string' ? priorities : '';
-  const result = await extractTodos(anthropicApiKey, tabs, list, prio);
+  const cfg = await loadContentSettings();
+  await readPages(tabs, kept, cfg);
 
+  const text = v => (typeof v === 'string' ? v : '');
+  const context = { focus: text(msg.focus), work: text(msg.work), priorities: text(msg.priorities) };
+  const result = await extractTodos(anthropicApiKey, tabs, { ...context, currentList: text(msg.currentList) });
+
+  // The review page needs to know which tabs were read, not the text itself.
+  const reasons = {};
+  let read = 0;
+  for (const t of tabs) {
+    if (t.extract) read++; else reasons[t.readReason || 'error'] = (reasons[t.readReason || 'error'] || 0) + 1;
+  }
   await chrome.storage.session.set({
     todoResult: result,
-    todoTabData: tabs,
+    todoTabData: tabs.map(({ extract, ...t }) => ({ ...t, wasRead: !!extract })),
+    todoContext: context,
+    todoReadStats: { enabled: cfg.enabled, read, titleOnly: tabs.length - read, reasons },
     todoGeneratedAt: Date.now()
   });
 
@@ -207,7 +312,7 @@ async function getGroupNames(tabs) {
 // comes from session storage, so the page can only bookmark tabs from this
 // run. `replaceFolderIds` (a retry) removes the earlier, partial folders first
 // so nothing is duplicated.
-async function handleBookmarkTodos(folders, staleTabIds, replaceFolderIds) {
+async function handleBookmarkTodos(folders, staleTabIds, replaceFolderIds, pageStamp) {
   const { todoTabData } = await chrome.storage.session.get('todoTabData');
   if (!todoTabData) {
     return { error: 'Session data expired. Please re-run Find to-dos from the toolbar.' };
@@ -217,9 +322,11 @@ async function handleBookmarkTodos(folders, staleTabIds, replaceFolderIds) {
   }
   const tabMap = new Map(todoTabData.map(t => [t.id, t]));
 
-  const stamp = new Date().toLocaleString('en-US', {
-    year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
-  });
+  // The page names the folders in its session summary, so it sends the stamp.
+  const stamp = (typeof pageStamp === 'string' && pageStamp.trim()) ? pageStamp.trim().slice(0, 40)
+    : new Date().toLocaleString('en-US', {
+      year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    });
   const made = [];   // { tabId, bookmarkId }
   const failed = []; // tab IDs
   const list = Array.isArray(folders) ? folders.filter(f => Array.isArray(f?.tabIds) && f.tabIds.length) : [];

@@ -209,3 +209,27 @@ button:disabled {
 .footer a:hover {
   color: #6366f1;
 }
+
+/* Confirmation before a To-dos run */
+.confirm-lines p {
+  font-size: 13px;
+  line-height: 1.4;
+  margin: 0 0 8px;
+  color: #344054;
+}
+
+.confirm-lines p:first-child {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.secondary-btn {
+  background: #fff;
+  color: #344054;
+  border: 1px solid #d0d5dd;
+  margin-top: 8px;
+}
+
+.secondary-btn:hover {
+  background: #f2f4f7;
+}

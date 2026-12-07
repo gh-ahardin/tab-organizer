@@ -22,6 +22,7 @@
       <div class="tally-row"><span class="dot dot-stale"></span><span class="tally-label">Stale</span><span id="tally-stale"></span></div>
       <div class="tally-check" id="tally-check"></div>
       <div class="tally-todos" id="tally-todos"></div>
+      <div class="tally-todos" id="tally-ideas"></div>
     </div>
 
     <div class="filters hidden" id="filters">
@@ -38,6 +39,12 @@
         <select id="filter-area">
           <option value="all">All areas</option>
           <option>Body</option><option>Being</option><option>Balance</option><option>Business</option><option>Work</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="sort-by">
+          <option value="decision">By decision</option>
+          <option value="relevance">By relevance</option>
         </select>
       </label>
       <label class="check"><input type="checkbox" id="filter-old"> Only topics older than 30 days</label>
@@ -61,6 +68,18 @@
 
     <div id="content" class="hidden">
       <div id="warnings" class="warnings hidden"></div>
+      <div id="run-info" class="run-info"></div>
+      <div id="bulk" class="bulk">
+        <span class="bulk-label">Quick changes:</span>
+        <span id="bulk-buttons"></span>
+        <div id="bulk-ask" class="bulk-ask hidden"></div>
+        <div id="bulk-done" class="bulk-done hidden"></div>
+      </div>
+      <section id="focus-section" class="hidden">
+        <h2>&#9733; Focus <small id="focus-hint"></small></h2>
+        <p class="section-note">The tabs that matter most for today. They start as Keep open, even inside a topic that is closing. Change any of them like any other tab.</p>
+        <div id="focus-list" class="tab-rows focus-rows"></div>
+      </section>
       <section>
         <h2>Personal <small id="personal-hint"></small></h2>
         <div id="personal-list"></div>
@@ -69,6 +88,11 @@
         <h2>Work <small id="work-hint"></small></h2>
         <p class="section-note">Work to-dos go only to the Work file, never to your personal list.</p>
         <div id="work-list"></div>
+      </section>
+      <section id="ideas-section" class="hidden">
+        <h2>&#128161; Ideas <small id="ideas-hint"></small></h2>
+        <p class="section-note">Worth remembering, not tasks. They go to the Ideas file on Apply (Work ideas go to the Work file). The tabs they came from are still saved or closed by their own decision.</p>
+        <div id="ideas-list"></div>
       </section>
     </div>
 

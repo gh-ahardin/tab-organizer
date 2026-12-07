@@ -41,16 +41,50 @@
     </section>
 
     <section>
+      <h2>Page content (Tabs &rarr; To-dos)</h2>
+      <p class="hint">
+        With this on, a short extract of each page's visible text is read and sent to
+        <code>api.anthropic.com</code> with the tab's title, so topics, to-dos and ideas are
+        based on what a page says. Form fields, passwords and hidden text are never read.
+        Chrome will ask you to allow site access the first time you turn it on.
+      </p>
+      <label class="check"><input type="checkbox" id="read-content"> Read page content</label>
+      <p id="content-perm" class="hint"></p>
+
+      <label class="field-label" for="content-chars">Characters per tab</label>
+      <input type="number" id="content-chars" min="200" max="6000" step="100" class="num">
+
+      <label class="check"><input type="checkbox" id="wake-sleeping"> Wake sleeping tabs to read them</label>
+      <p class="hint">
+        Chrome's Memory Saver unloads tabs you haven't used; they are normally classified by
+        title only. This reloads each one, reads it, and puts it back to sleep. It loads every
+        page, so it can take a few minutes for hundreds of tabs.
+      </p>
+
+      <label class="field-label" for="skip-sites">Never read these sites (title only)</label>
+      <textarea id="skip-sites" rows="6" spellcheck="false"></textarea>
+      <p class="hint">
+        One site per line or separated by commas. An entry covers its subdomains; end a word
+        with <code>*</code> to match any site containing it (<code>mychart*</code>).
+      </p>
+      <div class="button-row">
+        <button id="save-content-btn">Save page content settings</button>
+        <button id="reset-skip-btn" class="secondary">Reset skip list</button>
+      </div>
+      <p id="content-status" class="status hidden"></p>
+    </section>
+
+    <section>
       <h2>About</h2>
       <p class="hint">
-        Tab Organizer uses Claude (<code>claude-sonnet-4-6</code>) to group your open tabs
-        by topic, identify the most important ones for your daily goal, and generate a
-        markdown summary. Tabs are bookmarked to Chrome and then closed so you can
-        end your day with a clean slate.
+        Tab Organizer uses Claude (<code>claude-sonnet-5-5</code>) to group your open tabs
+        by topic, turn the ones you keep as reminders into to-dos, capture ideas worth
+        keeping, and bookmark and close the rest so you can stop using tabs as a to-do list.
       </p>
     </section>
   </div>
 
   <script src="settings.js"></script>
+  <script type="module" src="content-settings.js"></script>
 </body>
 </html>
