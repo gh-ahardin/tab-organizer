@@ -8,7 +8,7 @@ Status marks: **Built** = in the code on `tabs-to-todos` as of the commit that l
 
 Aaron keeps browser tabs open as reminders, often 200–600 of them. The goal of the whole extension is to **stop using tabs as a to-do list and capture the important ideas in them**. This mode turns tabs into to-do items for his task list so they can be closed without losing the reminder, captures ideas worth keeping, keeps open only what matters for today, and saves and closes everything else. Section 9 brings the end-of-day mode's features into it, so it can become the one tool.
 
-His task system is his coach's **Chunk It Down** method. Every to-do has:
+His task system is the **Chunk It Down** method. Every to-do has:
 - **Time:** `Critical` (ASAP), `Important` (soon, not critical), or `Later` (can wait).
 - **Filter:** `Do it myself`, `Delegate`, `Automate`, `Eliminate`, or `Defer`.
 - **Core 4 area:** `Body` (health, fitness), `Being` (mind, growth, reading, coaching), `Balance` (family, marriage, home, friends), or `Business` (personal money and admin). Plus `Work` for his job, which is kept apart from personal items everywhere.
@@ -166,7 +166,7 @@ Aaron wants the model to see what each page says, not just its title, so topics,
 
 **Settings:**
 - A "Read page content" toggle, on by default once permission is granted. Until he turns it on in Settings once, pages are sorted by title only, and the confirmation says so.
-- An editable **skip list** of sites whose content is never read, so they're classified by title only. Seed it with obvious ones, which he can remove: webmail (mail.google.com, outlook), banking and brokerage sites, password managers, and patient portals (MyChart, Kaiser). The skip list exists because logged-in pages can show other people's data, such as his mom's medical records or other people's emails. It's his to edit.
+- An editable **skip list** of sites whose content is never read, so they're classified by title only. Seed it with obvious ones, which he can remove: webmail (mail.google.com, outlook), banking and brokerage sites, password managers, and patient portals (MyChart, Kaiser). The skip list exists because logged-in pages can show other people's data, such as other people's emails or a family member's records. It's his to edit.
 - The characters-per-tab budget.
 
 **Tabs that can't be read:**
